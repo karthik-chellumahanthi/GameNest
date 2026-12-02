@@ -1,0 +1,365 @@
+// ludo_game_screen.dart
+//
+// Top-level game screen. Owns the LudoController, drives the bot's
+// "roll then pick a move" loop with small delays so bot turns feel
+// natural, and renders the board + dice + turn/status UI.
+
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+import 'ludo_models.dart';
+import 'ludo_controller.dart';
+import 'ludo_board.dart';
+import 'dice_widget.dart';
+
+class LudoGameScreen extends StatefulWidget {
+  const LudoGameScreen({
+    super.key,
+    required this.players,
+    required this.teamMode,
+    required this.teams,
+    this.random,
+  });
+
+  final List<LudoPlayer> players;
+  final bool teamMode;
+  final List<Team> teams;
+  final Random? random;
+
+  @override
+  State<LudoGameScreen> createState() => _LudoGameScreenState();
+}
+
+class _LudoGameScreenState extends State<LudoGameScreen> {
+  late LudoController controller;
+  final diceCtrl = DiceWidgetController();
+  bool _busy = false; // guards against overlapping bot/animation actions
+  int _gameGeneration = 0; // invalidates stale async waits across restarts
+  bool _winDialogShown = false;
+  bool _confirmationDialogOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initController();
+  }
+
+  void _initController() {
+    _gameGeneration++;
+    _busy = false;
+    _winDialogShown = false;
+    controller = LudoController(
+      players: widget.players,
+      teamMode: widget.teamMode,
+      teams: widget.teams,
+      random: widget.random,
+    )..addListener(_onControllerChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeTakeBotTurn());
+  }
+
+  void _restartGame() {
+    _gameGeneration++;
+    _busy = false;
+    _winDialogShown = false;
+    diceCtrl.reset();
+    controller.restart();
+  }
+
+  @override
+  void dispose() {
+    controller.removeListener(_onControllerChanged);
+    controller.dispose();
+    super.dispose();
+  }
+
+  void _onControllerChanged() {
+    if (!mounted) return;
+    setState(() {});
+    if (controller.status == GameStatus.gameOver) {
+      if (!_winDialogShown) {
+        _winDialogShown = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) => _showWinDialog());
+      }
+      return;
+    }
+    _maybeTakeBotTurn();
+  }
+
+  Future<void> _maybeTakeBotTurn() async {
+    if (_busy) return;
+    if (controller.status == GameStatus.gameOver) return;
+    if (!controller.isCurrentPlayerBot) return;
+
+    final gen = _gameGeneration;
+    _busy = true;
+    await Future.delayed(const Duration(milliseconds: 600));
+    if (!mounted || gen != _gameGeneration) return;
+
+    if (!controller.diceRolledThisTurn) {
+      final value = controller.rollDice(autoAdvanceOnNoMove: false);
+      await diceCtrl.spinTo(value);
+      if (!mounted || gen != _gameGeneration) return;
+      await Future.delayed(const Duration(milliseconds: 250));
+      if (!mounted || gen != _gameGeneration) return;
+    }
+
+    if (controller.validMoveCoinIds.isNotEmpty) {
+      final coinId = controller.chooseBotMove();
+      await Future.delayed(const Duration(milliseconds: 300));
+      if (!mounted || gen != _gameGeneration) return;
+      // Clear _busy before mutating controller so synchronous listeners
+      // can immediately schedule a bonus roll or next bot's turn.
+      _busy = false;
+      controller.playCoin(coinId);
+      return;
+    }
+
+    // No legal moves: keep the rolled face visible briefly, then advance turn.
+    await Future.delayed(const Duration(milliseconds: 450));
+    if (!mounted || gen != _gameGeneration) return;
+    _busy = false;
+    controller.passTurnAfterNoMove();
+  }
+
+  Future<void> _onDiceTap() async {
+    if (_busy) return;
+    if (controller.diceRolledThisTurn) return;
+    if (controller.isCurrentPlayerBot) return;
+    if (controller.status == GameStatus.gameOver) return;
+
+    final gen = _gameGeneration;
+    _busy = true;
+    final rollerName = controller.currentPlayer.displayName;
+    final value = controller.rollDice(autoAdvanceOnNoMove: false);
+    await diceCtrl.spinTo(value);
+    if (!mounted || gen != _gameGeneration) return;
+
+    if (controller.validMoveCoinIds.isEmpty) {
+      _showSnack('No valid move for $rollerName');
+      await Future.delayed(const Duration(milliseconds: 650));
+      if (!mounted || gen != _gameGeneration) return;
+      _busy = false;
+      controller.passTurnAfterNoMove();
+      return;
+    }
+    _busy = false;
+  }
+
+  void _onCoinTap(LudoCoin coin) {
+    if (_busy) return;
+    if (controller.isCurrentPlayerBot) return;
+    if (!controller.validMoveCoinIds.contains(coin.id)) return;
+    final owner = controller.players.firstWhere((p) => p.coins.contains(coin));
+    if (owner != controller.currentPlayer) return;
+    controller.playCoin(coin.id);
+  }
+
+  void _showSnack(String msg) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 1)));
+  }
+
+  void _showWinDialog() {
+    if (!mounted || controller.winnersOrder.isEmpty) return;
+    final winnerLabel = widget.teamMode
+        ? widget.teams.firstWhere((t) => t.id == controller.winnersOrder.first).name
+        : controller.players
+            .firstWhere((p) => p.id == controller.winnersOrder.first)
+            .displayName;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        title: const Text('🎉 Game Over'),
+        content: Text('$winnerLabel wins the game!'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              _restartGame();
+            },
+            child: const Text('Restart'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<bool> _confirmAction({
+    required String title,
+    required String message,
+    required String confirmLabel,
+  }) async {
+    if (_confirmationDialogOpen || !mounted) return false;
+    _confirmationDialogOpen = true;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(confirmLabel, style: const TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+    _confirmationDialogOpen = false;
+    return confirmed == true;
+  }
+
+  Future<void> _confirmExit() async {
+    final shouldExit = await _confirmAction(
+      title: 'Exit Game?',
+      message:
+          'Are you sure you want to leave the current game? Your progress will be lost.',
+      confirmLabel: 'Exit',
+    );
+    if (shouldExit && mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _confirmRestart() async {
+    final shouldRestart = await _confirmAction(
+      title: 'Restart Game?',
+      message:
+          'Are you sure you want to restart the game? Current progress will be lost.',
+      confirmLabel: 'Restart',
+    );
+    if (shouldRestart && mounted) {
+      _restartGame();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = controller.currentPlayer;
+    final color = kPlayerColors[current.color]!;
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        _confirmExit();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Ludo'),
+          actions: [
+            IconButton(
+              tooltip: 'Restart',
+              icon: const Icon(Icons.refresh),
+              onPressed: _confirmRestart,
+            ),
+          ],
+        ),
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final maxBoardW = constraints.maxWidth - 16;
+              final maxBoardH = constraints.maxHeight - 170;
+              final boardSize =
+                  (maxBoardW < maxBoardH ? maxBoardW : maxBoardH)
+                      .clamp(240.0, 900.0)
+                      .toDouble();
+              final freeSpace =
+                  (constraints.maxHeight - boardSize - 134).clamp(0.0, 400.0);
+              final turnGap = (freeSpace * 0.06).clamp(8.0, 14.0);
+              final diceGap = (freeSpace * 0.10).clamp(10.0, 22.0);
+
+              return Column(
+                children: [
+                  const Spacer(flex: 3),
+                  _buildTurnIndicator(current, color),
+                  SizedBox(height: turnGap),
+                  Center(
+                    child: LudoBoard(
+                      controller: controller,
+                      boardSize: boardSize,
+                      onCoinTap: _onCoinTap,
+                    ),
+                  ),
+                  SizedBox(height: diceGap),
+                  _buildDiceArea(current, color),
+                  const Spacer(flex: 2),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTurnIndicator(LudoPlayer current, Color color) {
+    final teamLabel = widget.teamMode
+        ? widget.teams.firstWhere((t) => t.playerIds.contains(current.id)).name
+        : null;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 300),
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        border: Border.all(color: color, width: 2),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(backgroundColor: color, radius: 12),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              teamLabel != null
+                  ? "${current.displayName}'s turn  •  $teamLabel"
+                  : "${current.displayName}'s turn",
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+            ),
+          ),
+          if (current.type == PlayerType.bot)
+            const Icon(Icons.smart_toy, size: 18)
+          else
+            const Icon(Icons.person, size: 18),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDiceArea(LudoPlayer current, Color color) {
+    final canRollNow = !controller.diceRolledThisTurn &&
+        !controller.isCurrentPlayerBot &&
+        controller.status != GameStatus.gameOver;
+    return Column(
+      children: [
+        DiceWidget(
+          controller: diceCtrl,
+          color: color,
+          enabled: canRollNow,
+          onTap: _onDiceTap,
+        ),
+        const SizedBox(height: 6),
+        Text(
+          controller.diceRolledThisTurn && controller.validMoveCoinIds.isEmpty
+              ? 'No valid moves — passing turn'
+              : controller.isCurrentPlayerBot
+                  ? 'Bot is thinking…'
+                  : controller.diceRolledThisTurn
+                      ? 'Tap a highlighted coin to move'
+                      : 'Tap the dice to roll',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    );
+  }
+}

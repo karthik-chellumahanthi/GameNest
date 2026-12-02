@@ -1,0 +1,70 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'core/theme/app_theme.dart';
+import 'screens/home_screen.dart';
+import 'games/memory/screens/memory_game_screen.dart';
+import 'games/chess/chess_game_screen.dart';
+import 'games/sudoku/screens/sudoku_screens.dart';
+import 'games/sudoku/controllers/sudoku_controller.dart';
+import 'games/fruit_merge/fruit_merge_game_screen.dart';
+import 'games/tictactoe/tictactoe_game_screen.dart';
+import 'games/ludo/player_setup_screen.dart';
+import 'models/game_model.dart';
+
+void main() {
+  runApp(const GameNestApp());
+}
+
+/// GameNest App - Root widget
+/// Main application entry point with routing configuration
+class GameNestApp extends StatelessWidget {
+  const GameNestApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'GameNest',
+      theme: AppTheme.lightTheme,
+      debugShowCheckedModeBanner: false,
+      home: const HomeScreen(),
+      // Named routes for all games
+      onGenerateRoute: (settings) {
+        switch (settings.name) {
+          case '/memory':
+            final gameMode = settings.arguments as GameModeModel;
+            return MaterialPageRoute(
+              builder: (context) => MemoryGameScreen(gameMode: gameMode),
+            );
+          case '/chess':
+            final gameMode = settings.arguments as GameModeModel;
+            return MaterialPageRoute(
+              builder: (context) => ChessGameScreen(gameMode: gameMode),
+            );
+          case '/sudoku':
+            return MaterialPageRoute(
+              builder: (context) => ChangeNotifierProvider(
+                create: (_) => SudokuController(),
+                child: const SudokuDifficultyScreen(),
+              ),
+            );
+          case '/fruit_merge':
+            return MaterialPageRoute(
+              builder: (context) => const FruitMergeGameScreen(),
+            );
+          case '/tictactoe':
+            return MaterialPageRoute(
+              builder: (context) => const TicTacToeScreen(),
+              settings: settings,
+            );
+          case '/ludo':
+            return MaterialPageRoute(
+              builder: (context) => const PlayerSetupScreen(),
+              settings: settings,
+            );
+          default:
+            return MaterialPageRoute(builder: (context) => const HomeScreen());
+        }
+      },
+    );
+  }
+}

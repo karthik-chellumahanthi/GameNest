@@ -1,0 +1,420 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../controllers/sudoku_controller.dart';
+import '../widgets/sudoku_widgets.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/dialog_helper.dart';
+
+/// Sudoku main screen - shows difficulty selection or game based on state
+class SudokuDifficultyScreen extends StatelessWidget {
+  const SudokuDifficultyScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Consumer<SudokuController>(
+      builder: (context, controller, _) {
+        // If no level started, show difficulty selection
+        if (controller.elapsedSeconds == 0 &&
+            !controller.gameOver &&
+            !controller.levelComplete) {
+          return Scaffold(
+            appBar: AppBar(
+              title: const Text('Sudoku Game'),
+              centerTitle: true,
+              elevation: 0,
+            ),
+            body: Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    'Select Difficulty',
+                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 50),
+                  _DifficultyButton(
+                    label: 'Easy',
+                    description: '35 empty cells\nEasier puzzles',
+                    onPressed: () => _startGame(context, 'Easy'),
+                    color: Colors.green,
+                  ),
+                  const SizedBox(height: 20),
+                  _DifficultyButton(
+                    label: 'Medium',
+                    description: '45 empty cells\nBalanced puzzles',
+                    onPressed: () => _startGame(context, 'Medium'),
+                    color: Colors.orange,
+                  ),
+                  const SizedBox(height: 20),
+                  _DifficultyButton(
+                    label: 'Hard',
+                    description: '55 empty cells\nChallenging puzzles',
+                    onPressed: () => _startGame(context, 'Hard'),
+                    color: Colors.red,
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        // Otherwise show the game screen
+        return SudokuGameScreenGame(controller: controller);
+      },
+    );
+  }
+
+  void _startGame(BuildContext context, String difficulty) async {
+    final controller = context.read<SudokuController>();
+    // Load saved level for this difficulty
+    final savedLevel = await controller.loadSavedLevel(difficulty);
+    controller.initGame(difficulty: difficulty, startLevel: savedLevel);
+  }
+}
+
+/// Difficulty button widget
+class _DifficultyButton extends StatelessWidget {
+  final String label;
+  final String description;
+  final VoidCallback onPressed;
+  final Color color;
+
+  const _DifficultyButton({
+    required this.label,
+    required this.description,
+    required this.onPressed,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onPressed,
+      child: Container(
+        width: 250,
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.2),
+          border: Border.all(color: color, width: 2),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              description,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: Colors.grey[700]),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Main Sudoku game screen
+class SudokuGameScreenGame extends StatelessWidget {
+  final SudokuController? controller;
+
+  const SudokuGameScreenGame({super.key, this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          'Level ${context.watch<SudokuController>().getCurrentLevel()}',
+        ),
+        centerTitle: true,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () async {
+            final shouldExit = await DialogHelper.showExitConfirmation(context);
+            if (shouldExit && context.mounted) {
+              context.read<SudokuController>().stopTimer();
+              Navigator.pop(context);
+            }
+          },
+        ),
+      ),
+      body: Consumer<SudokuController>(
+        builder: (context, sudokuController, _) {
+          if (sudokuController.levelComplete) {
+            return _LevelCompleteScreen(controller: sudokuController);
+          }
+
+          if (sudokuController.gameOver) {
+            return _GameOverScreen(controller: sudokuController);
+          }
+
+          return Column(
+            children: [
+              // Header with timer and hearts
+              _GameHeader(controller: sudokuController),
+
+              // Sudoku grid
+              Expanded(child: SingleChildScrollView(child: SudokuGridWidget())),
+
+              // Number pad
+              const SudokuNumberPad(),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Game header with timer and hearts
+class _GameHeader extends StatelessWidget {
+  final SudokuController controller;
+
+  const _GameHeader({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      color: Colors.grey[100],
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          Column(
+            children: [
+              Text('Level', style: TextStyle(color: Colors.grey[600])),
+              Text(
+                '${controller.getCurrentLevel()}/100',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: AppTheme.primaryColor,
+                ),
+              ),
+            ],
+          ),
+          Column(
+            children: [
+              Text('Time', style: TextStyle(color: Colors.grey[600])),
+              Text(
+                controller.getTimerString(),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.blue,
+                ),
+              ),
+            ],
+          ),
+          Column(
+            children: [
+              Text('Hearts', style: TextStyle(color: Colors.grey[600])),
+              Row(
+                children: List.generate(3, (index) {
+                  return Icon(
+                    Icons.favorite,
+                    color: index < controller.hearts ? Colors.red : Colors.grey,
+                    size: 20,
+                  );
+                }),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Level complete screen
+class _LevelCompleteScreen extends StatelessWidget {
+  final SudokuController controller;
+
+  const _LevelCompleteScreen({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final canContinue = controller.getCurrentLevel() < 100;
+
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(Icons.check_circle, color: Colors.green, size: 80),
+          const SizedBox(height: 20),
+          Text(
+            'Level Complete!',
+            style: Theme.of(
+              context,
+            ).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 20),
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: Colors.grey[100],
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              children: [
+                _ScoreRow(label: 'Time', value: controller.getTimerString()),
+                const SizedBox(height: 12),
+                _ScoreRow(
+                  label: 'Mistakes',
+                  value: controller.player.totalMistakes.toString(),
+                ),
+                const SizedBox(height: 12),
+                _ScoreRow(
+                  label: 'Score',
+                  value: controller.player.score.toString(),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 40),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              ElevatedButton(
+                onPressed: () {
+                  controller.restartLevel();
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.orange,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 12,
+                  ),
+                ),
+                child: const Text('Retry'),
+              ),
+              const SizedBox(width: 20),
+              if (canContinue)
+                ElevatedButton(
+                  onPressed: () {
+                    controller.nextLevel();
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.primaryColor,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 12,
+                    ),
+                  ),
+                  child: const Text('Next Level'),
+                ),
+            ],
+          ),
+          if (!canContinue) ...[
+            const SizedBox(height: 20),
+            const Text(
+              'Congratulations! You completed all 100 levels!',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: Colors.green,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Game over screen (no hearts left)
+class _GameOverScreen extends StatelessWidget {
+  final SudokuController controller;
+
+  const _GameOverScreen({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(Icons.cancel, color: Colors.red, size: 80),
+          const SizedBox(height: 20),
+          Text(
+            'Game Over!',
+            style: Theme.of(
+              context,
+            ).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 20),
+          const Text('You ran out of hearts!', style: TextStyle(fontSize: 16)),
+          const SizedBox(height: 40),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              ElevatedButton(
+                onPressed: () {
+                  Navigator.of(context).pop();
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.grey,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 12,
+                  ),
+                ),
+                child: const Text('Back'),
+              ),
+              const SizedBox(width: 20),
+              ElevatedButton(
+                onPressed: () {
+                  controller.restartLevel();
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.primaryColor,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 12,
+                  ),
+                ),
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Score row widget
+class _ScoreRow extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _ScoreRow({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(label, style: TextStyle(fontSize: 16, color: Colors.grey[700])),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.bold,
+            color: AppTheme.primaryColor,
+          ),
+        ),
+      ],
+    );
+  }
+}
