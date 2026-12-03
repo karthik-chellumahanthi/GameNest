@@ -38,7 +38,12 @@ class GameCard extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               // Game emoji/icon
-              Text(emoji, style: const TextStyle(fontSize: 48)),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(emoji, style: const TextStyle(fontSize: 48)),
+                ),
+              ),
               const SizedBox(height: 12),
               // Game title
               Text(

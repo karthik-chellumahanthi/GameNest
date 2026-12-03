@@ -1,0 +1,200 @@
+import 'dart:convert';
+import 'dart:math';
+import 'package:flutter/material.dart';
+import '../arcade/session.dart';
+
+const wordSpec = GameSpec(
+  'word_search',
+  'Word Search',
+  '🔎',
+  'Drag a straight line through each hidden word.',
+  {
+    'Mode': ['Easy', 'Medium', 'Hard', 'Expert'],
+    'Clock': ['Relax', 'Challenge', 'Daily'],
+    'Language': ['English', 'Español'],
+    'Collection': [
+      'Animals',
+      'Fruits',
+      'Countries',
+      'Sports',
+      'Technology',
+      'Movies',
+      'Food',
+      'Vehicles',
+      'Science',
+      'General',
+    ],
+  },
+  WordSearch.new,
+);
+
+class WordSearch extends Session {
+  WordSearch(super.options, super.prefs) : super(id: 'word_search') {
+    final day = DateTime.now();
+    final rng = options['Clock'] == 'Daily'
+        ? Random(day.year * 10000 + day.month * 100 + day.day)
+        : random;
+    words = List<String>.from(
+      dictionary[options['Language']][options['Collection']],
+    ).where((w) => w.length <= columns).toList()..shuffle(rng);
+    words = words.take([5, 8, 12, 15][difficulty]).toList();
+    generate(rng);
+  }
+  static late Map<String, dynamic> dictionary;
+  static void read(String s) {
+    dictionary = jsonDecode(s);
+  }
+
+  int get difficulty => ['Easy', 'Medium', 'Hard', 'Expert'].indexOf(mode);
+  @override
+  int get columns => [6, 10, 12, 15][difficulty];
+  late List<String> letters, words;
+  final placed = <String, List<int>>{}, found = <String, List<int>>{};
+  int start = -1, hint = -1;
+  List<int> selected = [];
+  double remaining = 180, flash = 0;
+  void generate(Random rng) {
+    final dirs = [
+      (1, 0),
+      (0, 1),
+      (1, 1),
+      if (difficulty >= 2) ...[(-1, 0), (0, -1), (-1, -1), (1, -1), (-1, 1)],
+    ];
+    for (int attempt = 0; ; attempt++) {
+      letters = List.filled(columns * columns, '');
+      placed.clear();
+      for (int w = 0; w < words.length; w++) {
+        final word = words[w];
+        final choices = <List<int>>[];
+        if (attempt >= 12) {
+          choices.add(List.generate(word.length, (i) => w * columns + i));
+        } else {
+          for (int j = 0; j < letters.length; j++) {
+            for (final (dx, dy) in dirs) {
+              final ex = j % columns + dx * (word.length - 1),
+                  ey = j ~/ columns + dy * (word.length - 1);
+              if (ex < 0 || ey < 0 || ex >= columns || ey >= columns) continue;
+              final path = List.generate(
+                word.length,
+                (i) => j + i * (dy * columns + dx),
+              );
+              if (Iterable<int>.generate(path.length).every(
+                (i) => letters[path[i]].isEmpty || letters[path[i]] == word[i],
+              )) {
+                choices.add(path);
+              }
+            }
+          }
+        }
+        if (choices.isEmpty) break;
+        final path = choices[rng.nextInt(choices.length)];
+        placed[word] = path;
+        for (int i = 0; i < path.length; i++) {
+          letters[path[i]] = word[i];
+        }
+      }
+      if (placed.length == words.length) break;
+    }
+    for (int i = 0; i < letters.length; i++) {
+      if (letters[i].isEmpty) {
+        letters[i] = String.fromCharCode(65 + rng.nextInt(26));
+      }
+    }
+  }
+
+  @override
+  void down(Offset p) {
+    start = cell(p);
+    selected = [start];
+  }
+
+  @override
+  void drag(Offset p) {
+    if (start < 0) return;
+    final end = cell(p),
+        dx = end % columns - start % columns,
+        dy = end ~/ columns - start ~/ columns;
+    selected = dx != 0 && dy != 0 && dx.abs() != dy.abs()
+        ? []
+        : List.generate(
+            max(dx.abs(), dy.abs()) + 1,
+            (i) => start + i * (dx.sign + dy.sign * columns),
+          );
+  }
+
+  @override
+  void cancel() {
+    start = -1;
+    selected = [];
+  }
+
+  @override
+  void up(Offset p, Offset d) {
+    drag(p);
+    final word = selected.map((i) => letters[i]).join(),
+        reverse = word.split('').reversed.join();
+    final key = words.contains(word) ? word : reverse;
+    if (words.contains(key) && !found.containsKey(key)) {
+      found[key] = List.of(selected);
+      hint = -1;
+      flash = .35;
+      if (found.length == words.length) result = 'All words found!';
+    }
+    cancel();
+  }
+
+  @override
+  bool get continuous => flash > 0;
+  @override
+  void tick(double dt) {
+    flash = max(0, flash - dt);
+    if (options['Clock'] == 'Challenge') {
+      remaining -= dt;
+      if (remaining <= 0) result = 'Time is up';
+    }
+  }
+
+  @override
+  String get status =>
+      '${found.length} / ${words.length} found${options['Clock'] == 'Challenge' ? '   ·   ${remaining.ceil()} s' : ''}';
+  @override
+  String get detail =>
+      words.map((w) => found.containsKey(w) ? '✓ $w' : w).join('   ');
+  @override
+  List<(String, VoidCallback)> get actions => finished
+      ? []
+      : [
+          (
+            'Hint',
+            () {
+              hint =
+                  placed[words.firstWhere((w) => !found.containsKey(w))]!.first;
+            },
+          ),
+        ];
+  @override
+  void draw(Canvas c, Size s) {
+    grid(
+      c,
+      s,
+      (i) {
+        if (selected.contains(i) || hint == i) return Colors.amber.shade300;
+        int j = 0;
+        for (final path in found.values) {
+          if (path.contains(i)) {
+            return Color.lerp(
+              palette[j % palette.length],
+              Colors.white,
+              .55 + (j == found.length - 1 ? flash : 0),
+            )!;
+          }
+          j++;
+        }
+        return const Color(0xffedf0f5);
+      },
+      label: (i) => letters[i],
+      ink: const Color(0xff24344b),
+      inset: .6,
+    );
+  }
+}

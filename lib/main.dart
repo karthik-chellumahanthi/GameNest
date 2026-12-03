@@ -11,6 +11,9 @@ import 'games/tictactoe/tictactoe_game_screen.dart';
 import 'games/ludo/player_setup_screen.dart';
 import 'models/game_model.dart';
 
+import 'games/arcade/catalog.dart';
+import 'games/arcade/game_screen.dart';
+
 void main() {
   runApp(const GameNestApp());
 }
@@ -27,6 +30,10 @@ class GameNestApp extends StatelessWidget {
       theme: AppTheme.lightTheme,
       debugShowCheckedModeBanner: false,
       home: const HomeScreen(),
+      routes: {
+        for (final game in arcadeGames)
+          '/${game.id}': (_) => ArcadeScreen(game),
+      },
       // Named routes for all games
       onGenerateRoute: (settings) {
         switch (settings.name) {

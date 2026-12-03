@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../models/game_model.dart';
 import '../core/utils/constants.dart';
 
+import '../games/arcade/catalog.dart';
+
 /// GameManager is responsible for:
 /// - Managing all available games
 /// - Handling game navigation
@@ -81,6 +83,15 @@ class GameManager {
       supportsMultiplayer: true,
       supportsBot: true,
     ),
+    for (final game in arcadeGames)
+      GameModel(
+        id: game.id,
+        title: game.title,
+        description: game.description,
+        emoji: game.emoji,
+        supportsMultiplayer: game.multiplayer,
+        supportsBot: game.multiplayer,
+      ),
   ];
 
   /// Get all available games
@@ -102,6 +113,10 @@ class GameManager {
     String gameId,
     GameModeModel gameMode,
   ) {
+    if (arcadeGames.any((game) => game.id == gameId)) {
+      Navigator.pushNamed(context, '/$gameId');
+      return;
+    }
     switch (gameId) {
       case 'memory':
         Navigator.pushNamed(context, '/memory', arguments: gameMode);

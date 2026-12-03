@@ -6,6 +6,8 @@ import '../games/emoji_pop/emoji_pop_game.dart';
 import '../games/ludo/player_setup_screen.dart';
 import 'game_mode_screen.dart';
 
+import '../games/arcade/catalog.dart';
+
 /// Home Screen - Displays all available games in a grid
 /// Users can tap on any game to select it
 class HomeScreen extends StatelessWidget {
@@ -21,9 +23,14 @@ class HomeScreen extends StatelessWidget {
       body: Padding(
         padding: const EdgeInsets.all(12.0),
         child: GridView.builder(
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 2,
-            childAspectRatio: 1.0,
+            mainAxisExtent: ((MediaQuery.sizeOf(context).width - 36) / 2)
+                .clamp(
+                  208.0 * MediaQuery.textScalerOf(context).scale(1),
+                  double.infinity,
+                )
+                .toDouble(),
             crossAxisSpacing: 12,
             mainAxisSpacing: 12,
           ),
@@ -44,6 +51,10 @@ class HomeScreen extends StatelessWidget {
 
   /// Handle game card tap - navigate appropriately based on game type
   void _handleGameTap(BuildContext context, GameModel game) {
+    if (arcadeGames.any((spec) => spec.id == game.id)) {
+      Navigator.pushNamed(context, '/${game.id}');
+      return;
+    }
     // For single-player games, go directly to game screen
     if (!game.supportsMultiplayer && !game.supportsBot) {
       if (game.id == 'sudoku') {

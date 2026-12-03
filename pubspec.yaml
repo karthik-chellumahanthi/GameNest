@@ -37,6 +37,8 @@ dependencies:
   provider: ^6.0.0
   shared_preferences: ^2.2.2
   flame: ^1.36.0
+  forge2d: 0.14.2+1
+  image_picker: ^1.2.4
 
 dev_dependencies:
   flutter_test:
@@ -61,7 +63,8 @@ flutter:
   uses-material-design: true
 
   # Assets
-  assets: []
+  assets:
+    - assets/arcade/
 
 
   # An image asset can refer to one or more resolution-specific "variants", see
