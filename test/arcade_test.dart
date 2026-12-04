@@ -215,6 +215,10 @@ void main() {
         await tester.tap(board);
         await tester.pump();
       }
+      if (find.byTooltip('Pause').evaluate().isEmpty) {
+        await tester.tap(find.text('Play again'));
+        await tester.pump();
+      }
       await tester.tap(find.byTooltip('Pause'));
       await tester.pump();
       expect(find.text('Resume'), findsOneWidget);

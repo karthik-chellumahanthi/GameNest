@@ -90,7 +90,9 @@ class GameManager {
         description: game.description,
         emoji: game.emoji,
         supportsMultiplayer: game.multiplayer,
-        supportsBot: game.multiplayer,
+        supportsBot: game.settings['Mode']!.any(
+          (mode) => mode.endsWith('computer'),
+        ),
       ),
   ];
 

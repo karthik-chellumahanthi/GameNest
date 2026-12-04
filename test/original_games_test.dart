@@ -1,0 +1,131 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:game_nest/games/arcade/catalog.dart';
+import 'package:game_nest/games/arcade/level_session.dart';
+import 'package:game_nest/games/lamp_circuit/lamp_circuit.dart';
+import 'package:game_nest/games/orbit_hop/orbit_hop.dart';
+import 'package:game_nest/games/signal_sort/signal_sort.dart';
+import 'package:game_nest/games/beat_echo/beat_echo.dart';
+import 'package:game_nest/games/balance_cargo/balance_cargo.dart';
+import 'package:game_nest/games/pocket_curling/pocket_curling.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late SharedPreferences prefs;
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    prefs = await SharedPreferences.getInstance();
+  });
+  test(
+    'all 60 shipped layouts solve through board controls and unlock in order',
+    () {
+      final solutions =
+          jsonDecode(
+                File('test/fixtures/puzzle_solutions.json').readAsStringSync(),
+              )
+              as Map;
+      for (final entry in solutions.entries) {
+        final spec = arcadeGames.firstWhere((s) => s.id == entry.key);
+        for (int level = 0; level < 15; level++) {
+          final g = spec.start({'Mode': 'Classic'}, prefs) as LevelSession;
+          expect(g.level, level);
+          for (final int i in entry.value[level]) {
+            if (g.finished) break;
+            final p = g.center(i);
+            if (entry.key == 'shadow_courier' || entry.key == 'parcel_sprint') {
+              final int player = (g as dynamic).player;
+              g.up(p, p - g.center(player));
+            } else {
+              g.up(p, Offset.zero);
+            }
+          }
+          expect(
+            g.result,
+            'Level ${level + 1} complete!',
+            reason: '${entry.key} level $level',
+          );
+          expect(g.best, greaterThan(0));
+        }
+      }
+    },
+  );
+  test('lamp toggles are reversible on every size', () {
+    for (final mode in lampCircuitSpec.settings['Mode']!) {
+      final g = LampCircuit({'Mode': mode}, prefs);
+      final old = List.of(g.lights);
+      g.toggle(0);
+      expect(
+        Iterable<int>.generate(old.length).where((i) => old[i] != g.lights[i]),
+        [0, 1, g.columns],
+      );
+      g.toggle(0);
+      expect(g.lights, old);
+    }
+  });
+  test('orbit rewards landing and ends on a miss', () {
+    final g = OrbitHop({'Mode': 'Classic'}, prefs);
+    g.angle = g.target;
+    g.up(Offset.zero, Offset.zero);
+    expect(g.best, 1);
+    g.angle = g.target + 3;
+    g.up(Offset.zero, Offset.zero);
+    expect(g.finished, true);
+  });
+  test('sorting swaps rules at ten and ends after three misses', () {
+    final g = SignalSort({'Mode': 'Classic'}, prefs);
+    for (int i = 0; i < 10; i++) {
+      g.up(Offset.zero, Offset(g.token == 1 ? 1 : -1, 0));
+    }
+    expect(g.swapped, true);
+    expect(g.best, 10);
+    g.tick(2);
+    for (int i = 0; i < 3; i++) {
+      g.tick(10);
+    }
+    expect(g.finished, true);
+  });
+  test('beat echo gates input and extends the sequence', () {
+    final g = BeatEcho({'Mode': 'Silent'}, prefs);
+    g.up(Offset.zero, Offset.zero);
+    expect(g.score, 0);
+    while (g.playing) {
+      g.tick(1);
+    }
+    g.up(g.center(g.sequence.first), Offset.zero);
+    expect(g.score, 1);
+    expect(g.sequence.length, 2);
+  });
+  test('cargo can recover during the tilt countdown', () {
+    final g = BalanceCargo({'Mode': 'Classic'}, prefs);
+    void place(double x) {
+      g.weight = 3;
+      g.down(const Offset(.5, .2));
+      g.up(Offset(x, .7), Offset.zero);
+    }
+
+    place(.99);
+    g.tick(.6);
+    place(.01);
+    g.tick(.6);
+    expect(g.danger, 0);
+    place(.99);
+    g.tick(1);
+    expect(g.finished, true);
+  });
+  test('curling alternates six throws and scores closest stone', () {
+    final g = PocketCurling({'Mode': 'Two players'}, prefs);
+    for (int shot = 0; shot < 6; shot++) {
+      expect(g.owner, shot % 2);
+      g.down(PocketCurling.launch);
+      g.up(Offset(.5 + shot * .012, .42), Offset.zero);
+      for (int i = 0; i < 400 && g.sliding; i++) {
+        g.tick(.016);
+      }
+    }
+    expect(g.finished, true);
+    expect(g.stones.length, 6);
+  });
+}

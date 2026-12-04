@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/utils/dialog_helper.dart';
 import 'session.dart';
+import 'level_session.dart';
 import '../sliding/sliding.dart';
 import '../color_connect/color_connect.dart';
 import '../word_search/word_search.dart';
@@ -390,18 +391,19 @@ class _ArcadeState extends State<ArcadeScreen>
                                   child: Text(a.$1),
                                 ),
                             if (g.finished) ...[
-                              TextButton(
-                                onPressed: () {
-                                  g.replay();
-                                  start();
-                                },
-                                child: Text(
-                                  g is ColorConnect &&
-                                          g.options['Puzzle'] == 'Levels'
-                                      ? 'Next puzzle'
-                                      : 'Play again',
+                              if (g is! LevelSession)
+                                TextButton(
+                                  onPressed: () {
+                                    g.replay();
+                                    start();
+                                  },
+                                  child: Text(
+                                    g is ColorConnect &&
+                                            g.options['Puzzle'] == 'Levels'
+                                        ? 'Next puzzle'
+                                        : 'Play again',
+                                  ),
                                 ),
-                              ),
                               TextButton(
                                 onPressed: () => setState(() => game = null),
                                 child: const Text('Setup'),
