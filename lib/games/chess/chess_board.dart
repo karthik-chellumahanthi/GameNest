@@ -10,6 +10,7 @@ class ChessBoard extends StatelessWidget {
   final List<ChessMove> legalMovesFromSelected;
   final ChessMove? lastMove;
   final BoardPos? checkedKingPos;
+  final ChessMove? hintMove;
   final bool flipped;
   final void Function(BoardPos pos) onSquareTap;
 
@@ -21,6 +22,7 @@ class ChessBoard extends StatelessWidget {
     required this.legalMovesFromSelected,
     required this.lastMove,
     required this.checkedKingPos,
+    this.hintMove,
     required this.flipped,
     required this.onSquareTap,
   });
@@ -30,6 +32,8 @@ class ChessBoard extends StatelessWidget {
   static const Color _frameColor = Color(0xFF4A3321);
   static const Color _lastMoveColor = Color(0xAAACA23A);
   static const Color _selectedColor = Color(0xAA6A994E);
+  static const Color _hintColor = Color(0x6600B4D8);
+  static const Color _hintBorderColor = Color(0xFF0096C7);
 
   @override
   Widget build(BuildContext context) {
@@ -70,6 +74,8 @@ class ChessBoard extends StatelessWidget {
                 final isSelected = selectedSquare == pos;
                 final isLastMove =
                     lastMove?.from == pos || lastMove?.to == pos;
+                final isHint =
+                    hintMove?.from == pos || hintMove?.to == pos;
                 final isCheckedKing = checkedKingPos == pos;
                 final legalMove = legalTargetMap[pos];
 
@@ -84,6 +90,7 @@ class ChessBoard extends StatelessWidget {
                   piece: piece,
                   isSelected: isSelected,
                   isLastMove: isLastMove,
+                  isHint: isHint,
                   isCheckedKing: isCheckedKing,
                   legalMove: legalMove,
                   onTap: () => onSquareTap(pos),
@@ -107,6 +114,7 @@ class _ChessSquare extends StatelessWidget {
   final ChessPiece? piece;
   final bool isSelected;
   final bool isLastMove;
+  final bool isHint;
   final bool isCheckedKing;
   final ChessMove? legalMove;
   final VoidCallback onTap;
@@ -122,6 +130,7 @@ class _ChessSquare extends StatelessWidget {
     required this.piece,
     required this.isSelected,
     required this.isLastMove,
+    required this.isHint,
     required this.isCheckedKing,
     required this.legalMove,
     required this.onTap,
@@ -145,11 +154,21 @@ class _ChessSquare extends StatelessWidget {
             Positioned.fill(
               child: ColoredBox(
                 color: baseColor,
-                child: isSelected
-                    ? const ColoredBox(color: ChessBoard._selectedColor)
-                    : isLastMove
-                        ? const ColoredBox(color: ChessBoard._lastMoveColor)
-                        : null,
+                child: isHint
+                    ? Container(
+                        decoration: BoxDecoration(
+                          color: ChessBoard._hintColor,
+                          border: Border.all(
+                            color: ChessBoard._hintBorderColor,
+                            width: (size * 0.08).clamp(2.0, 3.5),
+                          ),
+                        ),
+                      )
+                    : isSelected
+                        ? const ColoredBox(color: ChessBoard._selectedColor)
+                        : isLastMove
+                            ? const ColoredBox(color: ChessBoard._lastMoveColor)
+                            : null,
               ),
             ),
             // Check warning glow behind king

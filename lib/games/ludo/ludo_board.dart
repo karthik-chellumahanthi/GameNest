@@ -52,24 +52,24 @@ class LudoBoard extends StatelessWidget {
   List<Widget> _buildCoins() {
     // Group coins that currently share a grid cell so we can spread them
     // out with a small offset instead of drawing them fully overlapped.
-    final Map<String, List<LudoCoin>> byCell = {};
+    final Map<Offset, List<LudoCoin>> byCell = {};
     for (final p in controller.players) {
       for (final c in p.coins) {
         final pos = LudoPaths.gridPositionOf(c);
-        final key = '${pos[0]},${pos[1]}';
-        byCell.putIfAbsent(key, () => []).add(c);
+        final inset = c.state == CoinState.base ? 0.5 : 0.0;
+        final origin = Offset((pos[0] - inset) * _cell, (pos[1] - inset) * _cell);
+        byCell.putIfAbsent(origin, () => []).add(c);
       }
     }
 
     final widgets = <Widget>[];
-    byCell.forEach((key, coins) {
+    byCell.forEach((origin, coins) {
       final isHighlighted = coins.any(
         (c) => controller.validMoveCoinIds.contains(c.id) &&
             _ownerOf(c) == controller.currentPlayer,
       );
       for (var i = 0; i < coins.length; i++) {
         final coin = coins[i];
-        final pos = LudoPaths.gridPositionOf(coin);
         final jitter = _jitterFor(i, coins.length);
         final isMovable = controller.validMoveCoinIds.contains(coin.id) &&
             _ownerOf(coin) == controller.currentPlayer;
@@ -78,8 +78,8 @@ class LudoBoard extends StatelessWidget {
             key: ValueKey(coin.id),
             duration: const Duration(milliseconds: 320),
             curve: Curves.easeInOut,
-            left: pos[0] * _cell + jitter.dx,
-            top: pos[1] * _cell + jitter.dy,
+            left: origin.dx + jitter.dx,
+            top: origin.dy + jitter.dy,
             width: _cell * 0.8,
             height: _cell * 0.8,
             child: _CoinWidget(
@@ -92,11 +92,10 @@ class LudoBoard extends StatelessWidget {
         );
       }
       if (isHighlighted) {
-        final pos = LudoPaths.gridPositionOf(coins.first);
         widgets.add(
           Positioned(
-            left: pos[0] * _cell,
-            top: pos[1] * _cell,
+            left: origin.dx,
+            top: origin.dy,
             width: _cell,
             height: _cell,
             child: IgnorePointer(

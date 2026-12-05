@@ -1,17 +1,17 @@
 import 'package:flutter/material.dart';
+import '../../../core/utils/dialog_helper.dart';
 import 'package:provider/provider.dart';
 import '../controllers/sudoku_controller.dart';
 import '../../../core/theme/app_theme.dart';
 
 /// Sudoku cell widget
-class SudokuCellWidget extends StatefulWidget {
+class SudokuCellWidget extends StatelessWidget {
   final int row;
   final int col;
   final int value;
   final int initialValue;
   final bool isSelected;
   final VoidCallback onTap;
-  final ValueChanged<int> onValueChanged;
 
   const SudokuCellWidget({
     super.key,
@@ -21,24 +21,15 @@ class SudokuCellWidget extends StatefulWidget {
     required this.initialValue,
     required this.isSelected,
     required this.onTap,
-    required this.onValueChanged,
   });
 
   @override
-  State<SudokuCellWidget> createState() => _SudokuCellWidgetState();
-}
-
-class _SudokuCellWidgetState extends State<SudokuCellWidget> {
-  @override
   Widget build(BuildContext context) {
     final controller = context.read<SudokuController>();
-    final isInitial = widget.initialValue != 0;
+    final isInitial = initialValue != 0;
 
     return GestureDetector(
-      onTap: () {
-        widget.onTap();
-        controller.selectCell(widget.row, widget.col);
-      },
+      onTap: onTap,
       child: Container(
         decoration: BoxDecoration(
           border: _getBorder(),
@@ -46,11 +37,11 @@ class _SudokuCellWidgetState extends State<SudokuCellWidget> {
         ),
         child: Center(
           child: Text(
-            widget.value == 0 ? '' : widget.value.toString(),
+            value == 0 ? '' : value.toString(),
             style: TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.bold,
-              color: _getTextColor(controller, widget.row, widget.col),
+              color: _getTextColor(controller, row, col),
             ),
           ),
         ),
@@ -63,16 +54,14 @@ class _SudokuCellWidgetState extends State<SudokuCellWidget> {
   }
 
   Border _getBorder() {
-    final top = (widget.row % 3 == 0)
+    final top = (row % 3 == 0) ? _getBorderSide(thick: true) : _getBorderSide();
+    final bottom = (row % 3 == 2)
         ? _getBorderSide(thick: true)
         : _getBorderSide();
-    final bottom = (widget.row % 3 == 2)
+    final left = (col % 3 == 0)
         ? _getBorderSide(thick: true)
         : _getBorderSide();
-    final left = (widget.col % 3 == 0)
-        ? _getBorderSide(thick: true)
-        : _getBorderSide();
-    final right = (widget.col % 3 == 2)
+    final right = (col % 3 == 2)
         ? _getBorderSide(thick: true)
         : _getBorderSide();
 
@@ -80,7 +69,7 @@ class _SudokuCellWidgetState extends State<SudokuCellWidget> {
   }
 
   Color _getCellColor(bool isInitial) {
-    if (widget.isSelected) {
+    if (isSelected) {
       return AppTheme.primaryColor.withValues(alpha: 0.3);
     }
     return isInitial ? Colors.grey[300]! : Colors.white;
@@ -103,16 +92,8 @@ class _SudokuCellWidgetState extends State<SudokuCellWidget> {
 }
 
 /// Sudoku grid widget
-class SudokuGridWidget extends StatefulWidget {
+class SudokuGridWidget extends StatelessWidget {
   const SudokuGridWidget({super.key});
-
-  @override
-  State<SudokuGridWidget> createState() => _SudokuGridWidgetState();
-}
-
-class _SudokuGridWidgetState extends State<SudokuGridWidget> {
-  int? selectedRow;
-  int? selectedCol;
 
   @override
   Widget build(BuildContext context) {
@@ -133,21 +114,10 @@ class _SudokuGridWidgetState extends State<SudokuGridWidget> {
                           col: col,
                           value: controller.getCellValue(row, col),
                           initialValue: controller.getInitialValue(row, col),
-                          isSelected: selectedRow == row && selectedCol == col,
-                          onTap: () {
-                            setState(() {
-                              if (selectedRow == row && selectedCol == col) {
-                                selectedRow = null;
-                                selectedCol = null;
-                              } else {
-                                selectedRow = row;
-                                selectedCol = col;
-                              }
-                            });
-                          },
-                          onValueChanged: (value) {
-                            controller.setCellValue(row, col, value);
-                          },
+                          isSelected:
+                              controller.selectedRow == row &&
+                              controller.selectedCol == col,
+                          onTap: () => controller.selectCell(row, col),
                         ),
                       );
                     }),
@@ -171,7 +141,7 @@ class SudokuNumberPad extends StatelessWidget {
     return Consumer<SudokuController>(
       builder: (context, controller, _) {
         return Container(
-          padding: EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           child: Column(
             children: [
               // Hint mode instruction and error messages
@@ -206,92 +176,27 @@ class SudokuNumberPad extends StatelessWidget {
                     ),
                   ),
                 ),
-              // First row: Numbers 1-5
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: List.generate(5, (index) {
-                  final number = index + 1;
-                  final isSelected = controller.selectedNumber == number;
-                  return ElevatedButton(
-                    onPressed: () => controller.selectNumber(number),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: isSelected
-                          ? Colors.deepPurple
-                          : AppTheme.primaryColor,
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                    ),
-                    child: Text(
-                      number.toString(),
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                  );
-                }),
-              ),
-              SizedBox(height: 8),
-              // Second row: Numbers 6-9 + Delete button
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  ...List.generate(4, (index) {
-                    final number = index + 6;
-                    final isSelected = controller.selectedNumber == number;
-                    return ElevatedButton(
-                      onPressed: () => controller.selectNumber(number),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: isSelected
-                            ? Colors.deepPurple
-                            : AppTheme.primaryColor,
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
+              for (var row = 0; row < 2; row++)
+                Row(
+                  children: [
+                    for (var col = 0; col < 5; col++)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.all(2),
+                          child: _key(controller, row * 5 + col + 1),
                         ),
                       ),
-                      child: Text(
-                        number.toString(),
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                        ),
-                      ),
-                    );
-                  }),
-                  ElevatedButton(
-                    onPressed: () => controller.clearSelectedCell(),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.orange,
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                    ),
-                    child: Text(
-                      'Del',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              SizedBox(height: 12),
-              // Control buttons row
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  ],
+                ),
+              const SizedBox(height: 8),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
                 children: [
                   ElevatedButton.icon(
-                    onPressed: () => controller.toggleHintMode(),
+                    onPressed: () => _requestHint(context, controller),
                     icon: Icon(Icons.lightbulb),
-                    label: Text('Hint'),
+                    label: Text(controller.hintMode ? 'Cancel hint' : 'Hint'),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: controller.hintMode
                           ? Colors.amber
@@ -313,6 +218,48 @@ class SudokuNumberPad extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+
+  Future<void> _requestHint(
+    BuildContext context,
+    SudokuController controller,
+  ) async {
+    if (controller.hintMode) {
+      controller.toggleHintMode();
+      return;
+    }
+    final board = controller.board;
+    controller.stopTimer();
+    final accepted = await DialogHelper.showRewardPrompt(
+      context,
+      message: 'Watch an ad to reveal the answer in one empty square.',
+    );
+    if (!context.mounted || controller.board != board || controller.gameOver) {
+      return;
+    }
+    controller.startTimer();
+    if (accepted) controller.toggleHintMode();
+  }
+
+  Widget _key(SudokuController controller, int number) {
+    final delete = number == 10;
+    return ElevatedButton(
+      onPressed: delete
+          ? controller.clearSelectedCell
+          : () => controller.selectNumber(number),
+      style: ElevatedButton.styleFrom(
+        foregroundColor: Colors.white,
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        backgroundColor: delete
+            ? Colors.orange
+            : controller.selectedNumber == number
+            ? Colors.deepPurple
+            : AppTheme.primaryColor,
+      ),
+      child: delete
+          ? const Icon(Icons.backspace_outlined, semanticLabel: 'Delete')
+          : Text('$number'),
     );
   }
 

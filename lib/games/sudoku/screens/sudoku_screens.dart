@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:game_nest/core/utils/dialog_helper.dart';
+import '../../../screens/game_help_screen.dart';
 import 'package:provider/provider.dart';
 import '../controllers/sudoku_controller.dart';
 import '../widgets/sudoku_widgets.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../../core/utils/dialog_helper.dart';
+import '../../../core/widgets/game_lifecycle.dart';
 
 /// Sudoku main screen - shows difficulty selection or game based on state
 class SudokuDifficultyScreen extends StatelessWidget {
@@ -14,54 +16,54 @@ class SudokuDifficultyScreen extends StatelessWidget {
     return Consumer<SudokuController>(
       builder: (context, controller, _) {
         // If no level started, show difficulty selection
-        if (controller.elapsedSeconds == 0 &&
-            !controller.gameOver &&
-            !controller.levelComplete) {
+        if (!controller.started) {
           return Scaffold(
             appBar: AppBar(
               title: const Text('Sudoku Game'),
+              actions: const [GameHelpButton('sudoku')],
               centerTitle: true,
               elevation: 0,
             ),
             body: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    'Select Difficulty',
-                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      'Select Difficulty',
+                      style: Theme.of(context).textTheme.headlineMedium
+                          ?.copyWith(fontWeight: FontWeight.bold),
                     ),
-                  ),
-                  const SizedBox(height: 50),
-                  _DifficultyButton(
-                    label: 'Easy',
-                    description: '35 empty cells\nEasier puzzles',
-                    onPressed: () => _startGame(context, 'Easy'),
-                    color: Colors.green,
-                  ),
-                  const SizedBox(height: 20),
-                  _DifficultyButton(
-                    label: 'Medium',
-                    description: '45 empty cells\nBalanced puzzles',
-                    onPressed: () => _startGame(context, 'Medium'),
-                    color: Colors.orange,
-                  ),
-                  const SizedBox(height: 20),
-                  _DifficultyButton(
-                    label: 'Hard',
-                    description: '55 empty cells\nChallenging puzzles',
-                    onPressed: () => _startGame(context, 'Hard'),
-                    color: Colors.red,
-                  ),
-                ],
+                    const SizedBox(height: 50),
+                    _DifficultyButton(
+                      label: 'Easy',
+                      description: '35 empty cells\nEasier puzzles',
+                      onPressed: () => _startGame(context, 'Easy'),
+                      color: Colors.green,
+                    ),
+                    const SizedBox(height: 20),
+                    _DifficultyButton(
+                      label: 'Medium',
+                      description: '45 empty cells\nBalanced puzzles',
+                      onPressed: () => _startGame(context, 'Medium'),
+                      color: Colors.orange,
+                    ),
+                    const SizedBox(height: 20),
+                    _DifficultyButton(
+                      label: 'Hard',
+                      description: '55 empty cells\nChallenging puzzles',
+                      onPressed: () => _startGame(context, 'Hard'),
+                      color: Colors.red,
+                    ),
+                  ],
+                ),
               ),
             ),
           );
         }
 
         // Otherwise show the game screen
-        return SudokuGameScreenGame(controller: controller);
+        return const SudokuGameScreenGame();
       },
     );
   }
@@ -70,6 +72,7 @@ class SudokuDifficultyScreen extends StatelessWidget {
     final controller = context.read<SudokuController>();
     // Load saved level for this difficulty
     final savedLevel = await controller.loadSavedLevel(difficulty);
+    if (!context.mounted || controller.started) return;
     controller.initGame(difficulty: difficulty, startLevel: savedLevel);
   }
 }
@@ -125,52 +128,72 @@ class _DifficultyButton extends StatelessWidget {
 
 /// Main Sudoku game screen
 class SudokuGameScreenGame extends StatelessWidget {
-  final SudokuController? controller;
-
-  const SudokuGameScreenGame({super.key, this.controller});
+  const SudokuGameScreenGame({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          'Level ${context.watch<SudokuController>().getCurrentLevel()}',
+    final controller = context.read<SudokuController>();
+    return GameLifecycle(
+      onPause: controller.pause,
+      onResume: controller.resume,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(
+            'Level ${context.watch<SudokuController>().getCurrentLevel()}',
+          ),
+          centerTitle: true,
+          leading: const BackButton(),
         ),
-        centerTitle: true,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () async {
-            final shouldExit = await DialogHelper.showExitConfirmation(context);
-            if (shouldExit && context.mounted) {
-              context.read<SudokuController>().stopTimer();
-              Navigator.pop(context);
+        body: Consumer<SudokuController>(
+          builder: (context, sudokuController, _) {
+            if (sudokuController.levelComplete) {
+              return Center(
+                child: SingleChildScrollView(
+                  child: _LevelCompleteScreen(controller: sudokuController),
+                ),
+              );
             }
+
+            if (sudokuController.gameOver) {
+              return Center(
+                child: SingleChildScrollView(
+                  child: _GameOverScreen(controller: sudokuController),
+                ),
+              );
+            }
+
+            return SafeArea(
+              top: false,
+              child: LayoutBuilder(
+                builder: (context, bounds) {
+                  final controlsHeight =
+                      250 * MediaQuery.textScalerOf(context).scale(1);
+                  final gridWidth = (bounds.maxHeight - controlsHeight).clamp(
+                    260.0,
+                    520.0,
+                  );
+                  return SingleChildScrollView(
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 520),
+                        child: Column(
+                          children: [
+                            _GameHeader(controller: sudokuController),
+                            ConstrainedBox(
+                              constraints: BoxConstraints(maxWidth: gridWidth),
+                              child: const SudokuGridWidget(),
+                            ),
+                            const SudokuNumberPad(),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            );
           },
         ),
-      ),
-      body: Consumer<SudokuController>(
-        builder: (context, sudokuController, _) {
-          if (sudokuController.levelComplete) {
-            return _LevelCompleteScreen(controller: sudokuController);
-          }
-
-          if (sudokuController.gameOver) {
-            return _GameOverScreen(controller: sudokuController);
-          }
-
-          return Column(
-            children: [
-              // Header with timer and hearts
-              _GameHeader(controller: sudokuController),
-
-              // Sudoku grid
-              Expanded(child: SingleChildScrollView(child: SudokuGridWidget())),
-
-              // Number pad
-              const SudokuNumberPad(),
-            ],
-          );
-        },
       ),
     );
   }
@@ -187,8 +210,10 @@ class _GameHeader extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       color: Colors.grey[100],
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
+      child: Wrap(
+        alignment: WrapAlignment.spaceAround,
+        spacing: 8,
+        runSpacing: 4,
         children: [
           Column(
             children: [
@@ -220,6 +245,7 @@ class _GameHeader extends StatelessWidget {
             children: [
               Text('Hearts', style: TextStyle(color: Colors.grey[600])),
               Row(
+                mainAxisSize: MainAxisSize.min,
                 children: List.generate(3, (index) {
                   return Icon(
                     Icons.favorite,
@@ -282,8 +308,9 @@ class _LevelCompleteScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 40),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+          Wrap(
+            alignment: WrapAlignment.center,
+            runSpacing: 8,
             children: [
               ElevatedButton(
                 onPressed: () {
@@ -354,9 +381,15 @@ class _GameOverScreen extends StatelessWidget {
           ),
           const SizedBox(height: 20),
           const Text('You ran out of hearts!', style: TextStyle(fontSize: 16)),
+          if (controller.canContinueAfterGameOver) ...[
+            const SizedBox(height: 12),
+            const Text('Restore one heart and keep your puzzle progress.'),
+            ContinueRewardButtons(onReward: () { controller.continueAfterGameOver(); }),
+          ],
           const SizedBox(height: 40),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+          Wrap(
+            alignment: WrapAlignment.center,
+            runSpacing: 8,
             children: [
               ElevatedButton(
                 onPressed: () {

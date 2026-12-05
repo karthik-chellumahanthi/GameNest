@@ -7,6 +7,7 @@ class GameCard extends StatelessWidget {
   final String title;
   final String description;
   final String emoji;
+  final String? iconAsset;
   final VoidCallback onTap;
 
   const GameCard({
@@ -14,6 +15,7 @@ class GameCard extends StatelessWidget {
     required this.title,
     required this.description,
     required this.emoji,
+    this.iconAsset,
     required this.onTap,
   });
 
@@ -41,7 +43,17 @@ class GameCard extends StatelessWidget {
               Flexible(
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
-                  child: Text(emoji, style: const TextStyle(fontSize: 48)),
+                  child: iconAsset == null
+                      ? Text(emoji, style: const TextStyle(fontSize: 48))
+                      : ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: Image.asset(
+                            iconAsset!,
+                            width: 64,
+                            height: 64,
+                            excludeFromSemantics: true,
+                          ),
+                        ),
                 ),
               ),
               const SizedBox(height: 12),

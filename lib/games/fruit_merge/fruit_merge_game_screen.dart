@@ -1,5 +1,6 @@
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
+import '../../screens/game_help_screen.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/utils/dialog_helper.dart';
@@ -55,11 +56,31 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
     });
   }
 
+  void continueGame() {
+    final previous = board;
+    if (previous == null || !previous.model.canContinueAfterGameOver) return;
+    previous.model.continueAfterGameOver();
+    setState(() {
+      paused = false;
+      board = OrchardBoard(
+        previous.model,
+        changed,
+        HapticFeedback.selectionClick,
+        waitingForDrop: true,
+      )..point(previous.aim / 8);
+    });
+  }
+
   void pause(bool value) {
     if (board == null) return;
     setState(() {
       paused = value;
       board!.active = !value;
+      if (value) {
+        board!.pauseEngine();
+      } else {
+        board!.resumeEngine();
+      }
     });
   }
 
@@ -102,6 +123,8 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
           title: const Text('Fruit Merge'),
           leading: BackButton(onPressed: leave),
           actions: [
+            if (game == null || model!.over)
+              const GameHelpButton('fruit_merge'),
             if (game != null && !model!.over)
               IconButton(
                 tooltip: paused ? 'Resume' : 'Pause',
@@ -138,6 +161,14 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
                           ),
                           const SizedBox(height: 16),
                           Text('Personal best  $best'),
+                          if (model?.canContinueAfterGameOver == true) ...[
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Clear the overflowing fruit and keep your score.',
+                              textAlign: TextAlign.center,
+                            ),
+                            ContinueRewardButtons(onReward: () { continueGame(); }),
+                          ],
                           const SizedBox(height: 16),
                           FilledButton(
                             onPressed: start,

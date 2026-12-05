@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../screens/game_help_screen.dart';
 import 'emoji_pop_screen.dart';
 import 'high_score_service.dart';
 import 'models.dart';
@@ -252,6 +253,10 @@ class _EmojiPopStartScreenState extends State<EmojiPopStartScreen> {
                       ),
                   );
                 },
+              ),
+              Positioned(
+                top: 4, right: 4,
+                child: const GameHelpButton('emoji_pop', color: Colors.white),
               ),
               Positioned(
                 top: 4,

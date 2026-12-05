@@ -14,18 +14,28 @@ const parcelSprintSpec = GameSpec(
   ParcelSprint.new,
 );
 
-class ParcelSprint extends LevelSession {
+class ParcelSprint extends LevelSession with RewardedContinue {
   ParcelSprint(super.options, super.prefs) : super(id: 'parcel_sprint') {
     reset();
   }
   @override
   int get columns => 4 + level ~/ 5;
+  @override
+  bool get eligibleForContinue => !levelComplete && moves >= budget;
+
+  @override
+  String get continueDescription => 'Get 5 more steps on this delivery.';
+
+  @override
+  void restoreForContinue() => budget += 5;
+
   late int player, depot, budget;
   late Set<int> walls;
   late List<int> targets;
   int stage = 0, lock = 0, lockedCell = -1;
   @override
   void reset() {
+    resetContinue();
     final data = levels[level];
     player = data[0] as int;
     depot = data[1] as int;
@@ -63,11 +73,11 @@ class ParcelSprint extends LevelSession {
 
   @override
   String get detail =>
-      'Steps left ${budget - moves}   ·   ${finished
-          ? result
+      'Steps left ${budget - moves}${finished
+          ? ''
           : stage.isOdd
-          ? 'Return to depot ⚑'
-          : 'Collect parcel ${stage ~/ 2 + 1}'}';
+          ? '   ·   Return to depot ⚑'
+          : '   ·   Collect parcel ${stage ~/ 2 + 1}'}';
   @override
   void up(Offset p, Offset d) {
     final dir = swipe(d);

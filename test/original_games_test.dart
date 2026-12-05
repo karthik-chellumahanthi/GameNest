@@ -6,6 +6,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:game_nest/games/arcade/catalog.dart';
 import 'package:game_nest/games/arcade/level_session.dart';
 import 'package:game_nest/games/lamp_circuit/lamp_circuit.dart';
+import 'package:game_nest/games/pipe_garden/pipe_garden.dart';
+import 'package:game_nest/games/pipe_garden/levels.dart' show solvedPipes;
+import 'package:game_nest/games/jump_garden/jump_garden.dart';
 import 'package:game_nest/games/orbit_hop/orbit_hop.dart';
 import 'package:game_nest/games/signal_sort/signal_sort.dart';
 import 'package:game_nest/games/beat_echo/beat_echo.dart';
@@ -52,6 +55,31 @@ void main() {
       }
     },
   );
+  test('rewarded puzzle hints lead to finished boards', () async {
+    for (final mode in lampCircuitSpec.settings['Mode']!) {
+      final game = LampCircuit({'Mode':mode},prefs);
+      for (int i=0; i<100 && !game.finished; i++) {
+        game.up(game.center(game.solutionMove()!), Offset.zero);
+      }
+      expect(game.finished,isTrue);
+    }
+    for (int level=0; level<15; level++) {
+      final pipes = PipeGarden({'Mode':'Classic'},prefs)..select(level);
+      for (int i=0;i<108 && !pipes.finished;i++) {
+        pipes.actions.firstWhere((a)=>a.$1=='Hint').$2();
+        final cell=pipes.hintCell!;
+        while (pipes.pipes[cell]!=solvedPipes[level][cell]) { pipes.rotate(cell); }
+      }
+      expect(pipes.levelComplete,isTrue);
+    }
+    final jump = JumpGarden({'Mode':'Classic'},prefs);
+    while (!jump.finished) {
+      final (a,b) = (await jump.findHint())!;
+      expect(jump.jump(a,b),isTrue);
+    }
+    jump.pegs = {0,1,15};
+    expect(await jump.findHint(),isNull);
+  });
   test('lamp toggles are reversible on every size', () {
     for (final mode in lampCircuitSpec.settings['Mode']!) {
       final g = LampCircuit({'Mode': mode}, prefs);

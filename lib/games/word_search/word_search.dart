@@ -11,7 +11,6 @@ const wordSpec = GameSpec(
   {
     'Mode': ['Easy', 'Medium', 'Hard', 'Expert'],
     'Clock': ['Relax', 'Challenge', 'Daily'],
-    'Language': ['English', 'Español'],
     'Collection': [
       'Animals',
       'Fruits',
@@ -28,14 +27,14 @@ const wordSpec = GameSpec(
   WordSearch.new,
 );
 
-class WordSearch extends Session {
+class WordSearch extends Session with RewardedContinue {
   WordSearch(super.options, super.prefs) : super(id: 'word_search') {
     final day = DateTime.now();
     final rng = options['Clock'] == 'Daily'
         ? Random(day.year * 10000 + day.month * 100 + day.day)
         : random;
     words = List<String>.from(
-      dictionary[options['Language']][options['Collection']],
+      dictionary['English'][options['Collection']],
     ).where((w) => w.length <= columns).toList()..shuffle(rng);
     words = words.take([5, 8, 12, 15][difficulty]).toList();
     generate(rng);
@@ -50,6 +49,22 @@ class WordSearch extends Session {
   int get columns => [6, 10, 12, 15][difficulty];
   late List<String> letters, words;
   final placed = <String, List<int>>{}, found = <String, List<int>>{};
+  bool get solved => found.length == words.length;
+
+  @override
+  bool get eligibleForContinue =>
+      options['Clock'] == 'Challenge' && remaining == 0 && !solved;
+
+  @override
+  String get continueDescription =>
+      'Get 30 more seconds and keep your found words.';
+
+  @override
+  void restoreForContinue() {
+    cancel();
+    remaining = 30;
+  }
+
   int start = -1, hint = -1;
   List<int> selected = [];
   double remaining = 180, flash = 0;
@@ -138,7 +153,7 @@ class WordSearch extends Session {
       found[key] = List.of(selected);
       hint = -1;
       flash = .35;
-      if (found.length == words.length) result = 'All words found!';
+      if (solved) result = 'All words found!';
     }
     cancel();
   }
@@ -146,11 +161,13 @@ class WordSearch extends Session {
   @override
   bool get continuous => flash > 0;
   @override
+  bool get needsTick => continuous || options['Clock'] == 'Challenge';
+  @override
   void tick(double dt) {
     flash = max(0, flash - dt);
     if (options['Clock'] == 'Challenge') {
-      remaining -= dt;
-      if (remaining <= 0) result = 'Time is up';
+      remaining = max(0, remaining - dt);
+      if (remaining == 0) result = 'Time is up';
     }
   }
 

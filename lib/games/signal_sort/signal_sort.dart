@@ -13,7 +13,7 @@ const signalSortSpec = GameSpec(
   SignalSort.new,
 );
 
-class SignalSort extends Session {
+class SignalSort extends Session with RewardedContinue {
   SignalSort(super.options, super.prefs) : super(id: 'signal_sort') {
     token = random.nextInt(2);
   }
@@ -26,6 +26,15 @@ class SignalSort extends Session {
   @override
   bool get continuous => true;
   String symbol(int n) => n == 0 ? '●' : '▲';
+  @override
+  String get continueDescription => 'Recover one miss and keep sorting on the same routes.';
+
+  @override
+  void restoreForContinue() {
+    mistakes = 2;
+    progress = 0;
+  }
+
   void resolve(bool correct) {
     if (correct) {
       score++;

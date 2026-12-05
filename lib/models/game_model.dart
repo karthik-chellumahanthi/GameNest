@@ -10,6 +10,7 @@ class GameModel {
   final String title;
   final String description;
   final String emoji;
+  final String? iconAsset;
   final bool supportsMultiplayer;
   final bool supportsBot;
 
@@ -18,6 +19,7 @@ class GameModel {
     required this.title,
     required this.description,
     required this.emoji,
+    this.iconAsset,
     this.supportsMultiplayer = true,
     this.supportsBot = true,
   });

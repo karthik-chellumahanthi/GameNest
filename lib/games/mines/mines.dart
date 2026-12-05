@@ -15,6 +15,7 @@ const minesSpec = GameSpec(
 
 class Mines extends Session {
   Mines(super.options, super.prefs) : super(id: 'mines');
+  static const _mineHit = 'Mine hit';
   int custom(String key, int fallback, int max) =>
       (int.tryParse(options[key] ?? '') ?? fallback).clamp(1, max);
   @override
@@ -40,6 +41,8 @@ class Mines extends Session {
   bool get zoom => true;
   final bombs = <int>{}, open = <int>{}, flags = <int>{};
   bool started = false, flagMode = false;
+  bool _usedAdContinue = false;
+  bool get canContinueAfterGameOver => result == _mineHit && !_usedAdContinue;
   double time = 0;
   Iterable<int> around(int i) sync* {
     for (int dy = -1; dy <= 1; dy++) {
@@ -67,7 +70,7 @@ class Mines extends Session {
       started = true;
     }
     if (bombs.contains(i)) {
-      result = 'Mine hit';
+      result = _mineHit;
       return;
     }
     final queue = [i];
@@ -86,6 +89,13 @@ class Mines extends Session {
 
   void flag(int i) {
     if (!open.contains(i) && !flags.remove(i)) flags.add(i);
+  }
+
+  void continueAfterGameOver() {
+    if (!canContinueAfterGameOver) return;
+    // The losing tap never changed the mine layout or revealed cells.
+    _usedAdContinue = true;
+    result = '';
   }
 
   @override
@@ -119,6 +129,8 @@ class Mines extends Session {
             },
           ),
         ];
+  @override
+  bool get needsTick => started;
   @override
   void tick(double dt) {
     if (started) time += dt;

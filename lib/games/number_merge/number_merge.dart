@@ -16,30 +16,72 @@ const numberSpec = GameSpec(
 );
 
 class NumberMerge extends Session {
+  static const gameOverResult = 'No moves left';
+
   NumberMerge(super.options, super.prefs) : super(id: 'number_merge') {
     board = IntBoard(columns, columns);
-    final saved = prefs.getString(saveKey);
-    if (saved != null) {
-      final data = jsonDecode(saved);
-      board.restore(List<int>.from(data['board']));
-      score = data['score'];
-      continued = data['continued'];
-      final old = data['undo'];
-      if (old != null) {
-        undoState = (
-          List<int>.from(old),
-          data['oldScore'],
-          data['oldContinued'],
-        );
-      }
-      check();
-    } else {
+    if (!_restore(prefs.get(saveKey))) {
       spawn();
       spawn();
-      record(board.reduce(max));
       save();
     }
+    record(board.reduce(max));
+    check();
   }
+
+  bool _restore(Object? saved) {
+    if (saved is! String) return false;
+    Object? decoded;
+    try {
+      decoded = jsonDecode(saved);
+    } on FormatException {
+      return false;
+    }
+    if (decoded is! Map<String, dynamic>) return false;
+    final state = _snapshot(
+      decoded['board'],
+      decoded['score'],
+      decoded['continued'],
+    );
+    if (state == null) return false;
+    board.restore(state.$1);
+    score = state.$2;
+    continued = state.$3;
+    _usedAdContinue = decoded['usedAdContinue'] == true;
+    undoState = _snapshot(
+      decoded['undo'],
+      decoded['oldScore'],
+      decoded['oldContinued'],
+    );
+    if (decoded['undo'] != null && undoState == null) {
+      save();
+    }
+    return true;
+  }
+
+  (List<int>, int, bool)? _snapshot(
+    Object? cells,
+    Object? points,
+    Object? pastTarget,
+  ) {
+    if (points is! int ||
+        points < 0 ||
+        pastTarget is! bool ||
+        cells is! List ||
+        cells.length != board.length) {
+      return null;
+    }
+    final tiles = <int>[];
+    for (final tile in cells) {
+      if (tile is! int || (tile != 0 && (tile < 2 || tile & (tile - 1) != 0))) {
+        return null;
+      }
+      tiles.add(tile);
+    }
+    if (tiles.every((tile) => tile == 0)) return null;
+    return (tiles, points, pastTarget);
+  }
+
   @override
   int get columns => mode == 'Easy'
       ? 5
@@ -54,9 +96,27 @@ class NumberMerge extends Session {
   (List<int>, int, bool)? undoState;
   final merged = <int>{};
   double glow = 0;
+  bool _usedAdContinue = false;
+  bool get canContinueAfterGameOver =>
+      result == gameOverResult && !_usedAdContinue;
   @override
   void replay() {
     prefs.remove(saveKey);
+  }
+
+  void continueAfterGameOver() {
+    if (!canContinueAfterGameOver) return;
+
+    final smallest = board.reduce(min);
+    for (var i = 0; i < board.length; i++) {
+      if (board[i] == smallest) board[i] = 0;
+    }
+    _usedAdContinue = true;
+    result = '';
+    undoState = null;
+    merged.clear();
+    glow = 0;
+    save();
   }
 
   void spawn() {
@@ -78,6 +138,7 @@ class NumberMerge extends Session {
         'board': board.toList(),
         'score': score,
         'continued': continued,
+        'usedAdContinue': _usedAdContinue,
         'undo': undoState?.$1,
         'oldScore': undoState?.$2,
         'oldContinued': undoState?.$3,
@@ -142,7 +203,7 @@ class NumberMerge extends Session {
               (i % columns + 1 < columns && board[i] == board[i + 1]) ||
               (i + columns < board.length && board[i] == board[i + columns]),
         )) {
-      result = 'No moves left';
+      result = gameOverResult;
       prefs.remove(saveKey);
     }
   }

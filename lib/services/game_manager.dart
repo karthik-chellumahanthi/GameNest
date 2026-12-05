@@ -89,6 +89,7 @@ class GameManager {
         title: game.title,
         description: game.description,
         emoji: game.emoji,
+        iconAsset: game.iconAsset,
         supportsMultiplayer: game.multiplayer,
         supportsBot: game.settings['Mode']!.any(
           (mode) => mode.endsWith('computer'),

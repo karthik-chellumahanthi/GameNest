@@ -55,6 +55,32 @@ List<LudoPlayer> _twoHumanPlayers() => [
 
 void main() {
   group('LudoController rules', () {
+    test('solo release skips five human turns after cancellation', () {
+      final players = [_twoHumanPlayers().first,
+        LudoPlayer(id:'B', color:PlayerColorEnum.yellow, type:PlayerType.bot)];
+      final g = LudoController(players:players,teamMode:false,random:_StubRandom([0]));
+      addTearDown(g.dispose);
+      expect(g.releaseOfferCount, 2);
+      g.answerReleaseOffer(false);
+      for (int i=0; i<6; i++) {
+        expect(g.releaseOfferCount, 0);
+        g.rollDice(autoAdvanceOnNoMove:false);
+        g.passTurnAfterNoMove();
+        expect(g.releaseOfferCount, 0);
+        g.rollDice(autoAdvanceOnNoMove:false);
+        g.passTurnAfterNoMove();
+      }
+      expect(g.releaseOfferCount, 2);
+      g.answerReleaseOffer(true);
+      expect(g.currentPlayer.coins.where((c)=>c.pathIndex==0).length,2);
+      expect(g.releaseOfferCount,0);
+      g.restart();
+      for(final c in g.currentPlayer.coins.take(3)) { c.pathIndex=57; }
+      expect(g.releaseOfferCount,1);
+      g.answerReleaseOffer(true);
+      expect(g.currentPlayer.coins.last.pathIndex,0);
+      expect(g.currentPlayer.finishedCount,3);
+    });
     test('first roll of first player uses random generator rather than fixed 6', () {
       // Stub RNG returns 0 (maps to 1) then 5 (maps to 6).
       final controller = LudoController(
@@ -269,6 +295,9 @@ void main() {
         ),
       );
 
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
       // Human A: roll 6 -> move red_0 -> roll 2 -> move red_0 -> pass to Bot B.
       await tester.tap(find.byType(DiceWidget));
       await _pumpFor(tester, const Duration(milliseconds: 950));
@@ -299,6 +328,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(LudoGameScreen), findsOneWidget);
 
+      expect(find.text('Release two coins?'), findsOneWidget);
+      await tester.tap(find.text('Watch ad'));
+      await tester.pumpAndSettle();
       // Tap AppBar back button -> confirmation dialog appears.
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();

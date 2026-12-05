@@ -47,9 +47,10 @@ class _MemoryCardWidgetState extends State<MemoryCardWidget>
     super.didUpdateWidget(oldWidget);
 
     // Handle flip animation
-    if (widget.card.isFlipped && !oldWidget.card.isFlipped) {
+    final faceUp = widget.card.isFlipped || widget.card.isMatched;
+    if (faceUp && !_animationController.isForwardOrCompleted) {
       _animationController.forward();
-    } else if (!widget.card.isFlipped && oldWidget.card.isFlipped) {
+    } else if (!faceUp && _animationController.isForwardOrCompleted) {
       _animationController.reverse();
     }
   }

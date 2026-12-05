@@ -13,11 +13,28 @@ const balanceCargoSpec = GameSpec(
   BalanceCargo.new,
 );
 
-class BalanceCargo extends Session {
+class BalanceCargo extends Session with RewardedContinue {
   BalanceCargo(super.options, super.prefs) : super(id: 'balance_cargo') {
     weight = roll();
     next = roll();
   }
+  late List<int> _stableLoads;
+  late int _stableScore, _stableWeight, _stableNext;
+
+  @override
+  String get continueDescription => 'Return to the last balanced load and retry the crate.';
+
+  @override
+  void restoreForContinue() {
+    loads.setAll(0, _stableLoads);
+    score = _stableScore;
+    weight = _stableWeight;
+    next = _stableNext;
+    danger = 0;
+    tilt = torque / 90;
+    held = null;
+  }
+
   int roll() => 1 + random.nextInt(4);
   late int weight, next;
   int score = 0;
@@ -32,7 +49,10 @@ class BalanceCargo extends Session {
   @override
   int get rows => 8;
   @override
-  bool get continuous => true;
+  bool get continuous =>
+      danger > 0 ||
+      torque.abs() > 14 ||
+      (torque.clamp(-30, 30) / 90 - tilt).abs() > .0001;
   @override
   void down(Offset p) {
     if (p.dy < .43) held = p;
@@ -53,6 +73,12 @@ class BalanceCargo extends Session {
     if (held == null) return;
     held = null;
     if (p.dy < .43) return;
+    if (torque.abs() <= 14) {
+      _stableLoads = List.of(loads);
+      _stableScore = score;
+      _stableWeight = weight;
+      _stableNext = next;
+    }
     loads[(p.dx * 8).floor().clamp(0, 7)] += weight;
     score++;
     record(score);

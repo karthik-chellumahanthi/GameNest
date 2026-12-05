@@ -6,6 +6,7 @@
 // with the authoritative result once you have it.
 
 import 'dart:math';
+import '../../core/utils/game_delay.dart';
 import 'package:flutter/material.dart';
 
 /// Lets the parent trigger a spin-to-value animation on demand.
@@ -47,6 +48,7 @@ class DiceWidget extends StatefulWidget {
 class _DiceWidgetState extends State<DiceWidget>
     with SingleTickerProviderStateMixin {
   late final AnimationController _anim;
+  final _flicker = GameDelay();
   int _displayValue = 1;
   final _rand = Random();
 
@@ -61,13 +63,25 @@ class _DiceWidgetState extends State<DiceWidget>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (TickerMode.valuesOf(context).enabled) {
+      _flicker.resume();
+    } else {
+      _flicker.pause();
+    }
+  }
+
+  @override
   void dispose() {
+    _flicker.cancel();
     _anim.dispose();
     super.dispose();
   }
 
   void _reset() {
     if (!mounted) return;
+    _flicker.cancel();
     _anim.reset();
     setState(() => _displayValue = 1);
   }
@@ -78,7 +92,7 @@ class _DiceWidgetState extends State<DiceWidget>
     for (var i = 0; i < flickerSteps; i++) {
       if (!mounted) return;
       setState(() => _displayValue = 1 + _rand.nextInt(6));
-      await Future.delayed(const Duration(milliseconds: 55));
+      if (!await _flicker.wait(const Duration(milliseconds: 55))) return;
     }
     if (!mounted) return;
     setState(() => _displayValue = finalValue);
@@ -161,21 +175,28 @@ class _DiePipsPainter extends CustomPainter {
         return [Offset(left, top), Offset(mid, centerY), Offset(right, bottom)];
       case 4:
         return [
-          Offset(left, top), Offset(right, top),
-          Offset(left, bottom), Offset(right, bottom),
+          Offset(left, top),
+          Offset(right, top),
+          Offset(left, bottom),
+          Offset(right, bottom),
         ];
       case 5:
         return [
-          Offset(left, top), Offset(right, top),
+          Offset(left, top),
+          Offset(right, top),
           Offset(mid, centerY),
-          Offset(left, bottom), Offset(right, bottom),
+          Offset(left, bottom),
+          Offset(right, bottom),
         ];
       case 6:
       default:
         return [
-          Offset(left, top), Offset(right, top),
-          Offset(left, centerY), Offset(right, centerY),
-          Offset(left, bottom), Offset(right, bottom),
+          Offset(left, top),
+          Offset(right, top),
+          Offset(left, centerY),
+          Offset(right, centerY),
+          Offset(left, bottom),
+          Offset(right, bottom),
         ];
     }
   }

@@ -7,6 +7,9 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import '../../core/utils/game_delay.dart';
+import '../../core/utils/dialog_helper.dart';
+import '../../core/widgets/game_lifecycle.dart';
 import 'ludo_models.dart';
 import 'ludo_controller.dart';
 import 'ludo_board.dart';
@@ -34,6 +37,7 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
   late LudoController controller;
   final diceCtrl = DiceWidgetController();
   bool _busy = false; // guards against overlapping bot/animation actions
+  final _delay = GameDelay();
   int _gameGeneration = 0; // invalidates stale async waits across restarts
   bool _winDialogShown = false;
   bool _confirmationDialogOpen = false;
@@ -54,10 +58,11 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
       teams: widget.teams,
       random: widget.random,
     )..addListener(_onControllerChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeTakeBotTurn());
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _handleTurn(); });
   }
 
   void _restartGame() {
+    _delay.cancel();
     _gameGeneration++;
     _busy = false;
     _winDialogShown = false;
@@ -67,6 +72,7 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
 
   @override
   void dispose() {
+    _delay.cancel();
     controller.removeListener(_onControllerChanged);
     controller.dispose();
     super.dispose();
@@ -82,7 +88,33 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
       }
       return;
     }
-    _maybeTakeBotTurn();
+    _handleTurn();
+  }
+
+  void _handleTurn() {
+    if (controller.releaseOfferCount > 0) {
+      _offerRelease();
+    } else {
+      _maybeTakeBotTurn();
+    }
+  }
+
+  Future<void> _offerRelease() async {
+    if (!mounted || _busy || _delay.paused || _confirmationDialogOpen ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final count = controller.releaseOfferCount;
+    if (count == 0) return;
+    final gen = _gameGeneration;
+    _confirmationDialogOpen = true;
+    final coins = count == 1 ? 'one coin' : 'two coins';
+    final accept = await DialogHelper.showRewardPrompt(context,
+      title: 'Release $coins?',
+      message: 'Watch an ad to place $coins on your start square, then roll as usual.',
+    );
+    _confirmationDialogOpen = false;
+    if (mounted && gen == _gameGeneration) controller.answerReleaseOffer(accept);
   }
 
   Future<void> _maybeTakeBotTurn() async {
@@ -92,20 +124,21 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
 
     final gen = _gameGeneration;
     _busy = true;
-    await Future.delayed(const Duration(milliseconds: 600));
+    if (!await _delay.wait(const Duration(milliseconds: 600))) return;
     if (!mounted || gen != _gameGeneration) return;
 
     if (!controller.diceRolledThisTurn) {
       final value = controller.rollDice(autoAdvanceOnNoMove: false);
       await diceCtrl.spinTo(value);
       if (!mounted || gen != _gameGeneration) return;
-      await Future.delayed(const Duration(milliseconds: 250));
+      if (_delay.paused && !await _delay.wait(Duration.zero)) return;
+      if (!await _delay.wait(const Duration(milliseconds: 250))) return;
       if (!mounted || gen != _gameGeneration) return;
     }
 
     if (controller.validMoveCoinIds.isNotEmpty) {
       final coinId = controller.chooseBotMove();
-      await Future.delayed(const Duration(milliseconds: 300));
+      if (!await _delay.wait(const Duration(milliseconds: 300))) return;
       if (!mounted || gen != _gameGeneration) return;
       // Clear _busy before mutating controller so synchronous listeners
       // can immediately schedule a bonus roll or next bot's turn.
@@ -115,14 +148,14 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
     }
 
     // No legal moves: keep the rolled face visible briefly, then advance turn.
-    await Future.delayed(const Duration(milliseconds: 450));
+    if (!await _delay.wait(const Duration(milliseconds: 450))) return;
     if (!mounted || gen != _gameGeneration) return;
     _busy = false;
     controller.passTurnAfterNoMove();
   }
 
   Future<void> _onDiceTap() async {
-    if (_busy) return;
+    if (_busy || _confirmationDialogOpen) return;
     if (controller.diceRolledThisTurn) return;
     if (controller.isCurrentPlayerBot) return;
     if (controller.status == GameStatus.gameOver) return;
@@ -133,10 +166,11 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
     final value = controller.rollDice(autoAdvanceOnNoMove: false);
     await diceCtrl.spinTo(value);
     if (!mounted || gen != _gameGeneration) return;
+    if (_delay.paused && !await _delay.wait(Duration.zero)) return;
 
     if (controller.validMoveCoinIds.isEmpty) {
       _showSnack('No valid move for $rollerName');
-      await Future.delayed(const Duration(milliseconds: 650));
+      if (!await _delay.wait(const Duration(milliseconds: 650))) return;
       if (!mounted || gen != _gameGeneration) return;
       _busy = false;
       controller.passTurnAfterNoMove();
@@ -157,16 +191,20 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
   void _showSnack(String msg) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 1)));
+      ..showSnackBar(
+        SnackBar(content: Text(msg), duration: const Duration(seconds: 1)),
+      );
   }
 
   void _showWinDialog() {
     if (!mounted || controller.winnersOrder.isEmpty) return;
     final winnerLabel = widget.teamMode
-        ? widget.teams.firstWhere((t) => t.id == controller.winnersOrder.first).name
+        ? widget.teams
+              .firstWhere((t) => t.id == controller.winnersOrder.first)
+              .name
         : controller.players
-            .firstWhere((p) => p.id == controller.winnersOrder.first)
-            .displayName;
+              .firstWhere((p) => p.id == controller.winnersOrder.first)
+              .displayName;
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -209,25 +247,16 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
           ),
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(confirmLabel, style: const TextStyle(color: Colors.red)),
+            child: Text(
+              confirmLabel,
+              style: const TextStyle(color: Colors.red),
+            ),
           ),
         ],
       ),
     );
     _confirmationDialogOpen = false;
     return confirmed == true;
-  }
-
-  Future<void> _confirmExit() async {
-    final shouldExit = await _confirmAction(
-      title: 'Exit Game?',
-      message:
-          'Are you sure you want to leave the current game? Your progress will be lost.',
-      confirmLabel: 'Exit',
-    );
-    if (shouldExit && mounted) {
-      Navigator.of(context).pop();
-    }
   }
 
   Future<void> _confirmRestart() async {
@@ -247,12 +276,9 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
     final current = controller.currentPlayer;
     final color = kPlayerColors[current.color]!;
 
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, result) {
-        if (didPop) return;
-        _confirmExit();
-      },
+    return GameLifecycle(
+      onPause: _delay.pause,
+      onResume: () { _delay.resume(); _handleTurn(); },
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Ludo'),
@@ -269,12 +295,13 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
             builder: (context, constraints) {
               final maxBoardW = constraints.maxWidth - 16;
               final maxBoardH = constraints.maxHeight - 170;
-              final boardSize =
-                  (maxBoardW < maxBoardH ? maxBoardW : maxBoardH)
-                      .clamp(240.0, 900.0)
-                      .toDouble();
-              final freeSpace =
-                  (constraints.maxHeight - boardSize - 134).clamp(0.0, 400.0);
+              final boardSize = (maxBoardW < maxBoardH ? maxBoardW : maxBoardH)
+                  .clamp(240.0, 900.0)
+                  .toDouble();
+              final freeSpace = (constraints.maxHeight - boardSize - 134).clamp(
+                0.0,
+                400.0,
+              );
               final turnGap = (freeSpace * 0.06).clamp(8.0, 14.0);
               final diceGap = (freeSpace * 0.10).clamp(10.0, 22.0);
 
@@ -337,7 +364,8 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
   }
 
   Widget _buildDiceArea(LudoPlayer current, Color color) {
-    final canRollNow = !controller.diceRolledThisTurn &&
+    final canRollNow =
+        !controller.diceRolledThisTurn &&
         !controller.isCurrentPlayerBot &&
         controller.status != GameStatus.gameOver;
     return Column(
@@ -353,10 +381,10 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
           controller.diceRolledThisTurn && controller.validMoveCoinIds.isEmpty
               ? 'No valid moves — passing turn'
               : controller.isCurrentPlayerBot
-                  ? 'Bot is thinking…'
-                  : controller.diceRolledThisTurn
-                      ? 'Tap a highlighted coin to move'
-                      : 'Tap the dice to roll',
+              ? 'Bot is thinking…'
+              : controller.diceRolledThisTurn
+              ? 'Tap a highlighted coin to move'
+              : 'Tap the dice to roll',
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ],

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../../models/game_model.dart';
 import '../../../core/utils/constants.dart';
 import '../../../core/utils/dialog_helper.dart';
+import '../../../core/widgets/game_lifecycle.dart';
 import '../controllers/memory_controller.dart';
 import '../widgets/memory_card_widget.dart';
 
@@ -19,6 +20,8 @@ class MemoryGameScreen extends StatefulWidget {
 
 class _MemoryGameScreenState extends State<MemoryGameScreen> {
   late MemoryController _controller;
+  bool _restartPromptOpen = false;
+  bool _resultShown = false;
 
   @override
   void initState() {
@@ -35,6 +38,7 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
       isPlayer2Bot: isBot,
       botDifficulty: botDifficulty,
     );
+    _controller.addListener(_onGameChanged);
   }
 
   /// Convert GameDifficulty enum to bot level (0=easy, 1=medium, 2=hard)
@@ -53,38 +57,77 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
 
   @override
   void dispose() {
+    _controller.removeListener(_onGameChanged);
     _controller.dispose();
     super.dispose();
   }
 
+  Future<void> _confirmRestart() async {
+    if (_restartPromptOpen) return;
+    _restartPromptOpen = true;
+    final restart = await DialogHelper.showRestartConfirmation(context);
+    if (!mounted) return;
+    _restartPromptOpen = false;
+    if (restart) {
+      _controller.restartGame();
+    } else {
+      _onGameChanged();
+    }
+  }
+
+  void _onGameChanged() {
+    if (!_controller.gameOver) {
+      _resultShown = false;
+      return;
+    }
+    if (_resultShown || _restartPromptOpen) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _resultShown ||
+          _restartPromptOpen ||
+          !_controller.gameOver ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      _resultShown = true;
+      _showGameOverDialog(context, _controller);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Memory Game'),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () async {
-            final shouldExit = await DialogHelper.showExitConfirmation(context);
-            if (shouldExit && context.mounted) {
-              Navigator.pop(context);
-            }
-          },
-        ),
-      ),
-      body: ChangeNotifierProvider<MemoryController>.value(
-        value: _controller,
-        child: Column(
-          children: [
-            // Scoreboard
-            _buildScoreboard(context),
-            // Turn indicator
-            _buildTurnIndicator(context),
-            // Game grid
-            Expanded(child: _buildGameGrid(context)),
-            // Control buttons
-            _buildControlButtons(context),
+    final controller = _controller;
+    return GameLifecycle(
+      onPause: controller.delay.pause,
+      onResume: controller.delay.resume,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Memory Game'),
+          leading: const BackButton(),
+          actions: [
+            IconButton(
+              tooltip: 'Restart',
+              onPressed: _confirmRestart,
+              icon: const Icon(Icons.refresh),
+            ),
           ],
+        ),
+        body: ChangeNotifierProvider<MemoryController>.value(
+          value: _controller,
+          child: SafeArea(
+            top: false,
+            child: Column(
+              children: [
+                // Scoreboard
+                _buildScoreboard(context),
+                // Turn indicator
+                _buildTurnIndicator(context),
+                // Game grid
+                Expanded(child: _buildGameGrid(context)),
+                const SizedBox(height: 64),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -192,43 +235,9 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
               return MemoryCardWidget(
                 card: controller.cards[index],
                 onTap: () => controller.flipCard(index),
-                canFlip: controller.canFlip,
+                canFlip: controller.canFlip && controller.humanTurn,
               );
             },
-          ),
-        );
-      },
-    );
-  }
-
-  /// Build control buttons (restart, back, etc)
-  Widget _buildControlButtons(BuildContext context) {
-    return Consumer<MemoryController>(
-      builder: (context, controller, _) {
-        // Show game over dialog if game is finished
-        if (controller.gameOver) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            _showGameOverDialog(context, controller);
-          });
-        }
-
-        return Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              OutlinedButton.icon(
-                icon: const Icon(Icons.home),
-                label: const Text('Home'),
-                onPressed: () =>
-                    Navigator.popUntil(context, (route) => route.isFirst),
-              ),
-              ElevatedButton.icon(
-                icon: const Icon(Icons.refresh),
-                label: const Text('Restart'),
-                onPressed: () => controller.restartGame(),
-              ),
-            ],
           ),
         );
       },
@@ -284,10 +293,9 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
             },
             child: const Text('Play Again'),
           ),
-          ElevatedButton(
-            onPressed: () =>
-                Navigator.popUntil(context, (route) => route.isFirst),
-            child: const Text('Home'),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
           ),
         ],
       ),

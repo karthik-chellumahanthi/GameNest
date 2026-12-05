@@ -13,8 +13,19 @@ const orbitHopSpec = GameSpec(
   OrbitHop.new,
 );
 
-class OrbitHop extends Session {
+class OrbitHop extends Session with RewardedContinue {
   OrbitHop(super.options, super.prefs) : super(id: 'orbit_hop');
+  @override
+  String get continueDescription => 'Retry this orbit with your current streak.';
+
+  double get _speed => min(4.2, 1.55 + score * .12);
+  int get _direction => score % 4 < 2 ? 1 : -1;
+
+  @override
+  void restoreForContinue() {
+    angle = (target - _direction * (window + .5 * _speed)) % (2 * pi);
+  }
+
   int score = 0;
   double angle = 0, target = 2;
   double get window => max(.24, .54 - score * .012);
@@ -25,7 +36,7 @@ class OrbitHop extends Session {
   @override
   void tick(double dt) {
     angle =
-        (angle + dt * min(4.2, 1.55 + score * .12) * (score % 4 < 2 ? 1 : -1)) %
+        (angle + dt * _speed * _direction) %
         (2 * pi);
   }
 

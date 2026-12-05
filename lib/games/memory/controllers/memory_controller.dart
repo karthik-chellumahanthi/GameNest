@@ -1,4 +1,4 @@
-import 'dart:async';
+import '../../../core/utils/game_delay.dart';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import '../../../core/utils/constants.dart';
@@ -24,6 +24,17 @@ class MemoryController extends ChangeNotifier {
   int matchedPairs = 0;
   bool canFlip = true;
 
+  final delay = GameDelay();
+  int _round = 0;
+  bool get humanTurn => isPlayer1Turn || !player2.isBot;
+
+  @override
+  void dispose() {
+    _round++;
+    delay.cancel();
+    super.dispose();
+  }
+
   // Bot AI memory
   final Map<int, String> botMemory = {};
 
@@ -34,6 +45,8 @@ class MemoryController extends ChangeNotifier {
     required bool isPlayer2Bot,
     required int botDifficulty,
   }) {
+    _round++;
+    delay.cancel();
     // Reset game state
     cards = _generateCards();
     player1 = MemoryPlayer(name: player1Name);
@@ -76,6 +89,11 @@ class MemoryController extends ChangeNotifier {
 
   /// Flip a card at the given index
   Future<void> flipCard(int index) async {
+    if (!humanTurn) return;
+    await _flip(index);
+  }
+
+  Future<void> _flip(int index) async {
     // Prevent flipping if game is over or can't flip
     if (gameOver || !canFlip || cards[index].isMatched) {
       return;
@@ -97,12 +115,12 @@ class MemoryController extends ChangeNotifier {
 
       // Check if cards match
       canFlip = false;
-      await _checkForMatch();
+      await _checkForMatch(_round);
     }
   }
 
   /// Check if the two flipped cards match
-  Future<void> _checkForMatch() async {
+  Future<void> _checkForMatch(int round) async {
     if (firstFlippedIndex == null || secondFlippedIndex == null) {
       return;
     }
@@ -117,7 +135,9 @@ class MemoryController extends ChangeNotifier {
     }
 
     // Wait for animation
-    await Future.delayed(AppConstants.cardFlipDuration);
+    if (!await delay.wait(AppConstants.cardFlipDuration) || round != _round) {
+      return;
+    }
 
     bool isMatch = firstCard.emoji == secondCard.emoji;
 
@@ -139,16 +159,12 @@ class MemoryController extends ChangeNotifier {
       }
     } else {
       // Cards don't match - flip back and switch turn
-      await Future.delayed(AppConstants.cardHideDuration);
+      if (!await delay.wait(AppConstants.cardHideDuration) || round != _round) {
+        return;
+      }
       firstCard.toggleFlip();
       secondCard.toggleFlip();
       isPlayer1Turn = !isPlayer1Turn;
-
-      // If it's bot's turn, schedule bot move
-      if (player2.isBot && !isPlayer1Turn) {
-        await Future.delayed(const Duration(milliseconds: 500));
-        _makeBotMove();
-      }
     }
 
     // Reset flipped card indices
@@ -160,8 +176,11 @@ class MemoryController extends ChangeNotifier {
 
     // If it's bot's turn and game is not over, make bot move
     if (player2.isBot && !isPlayer1Turn && !gameOver) {
-      await Future.delayed(const Duration(milliseconds: 500));
-      _makeBotMove();
+      if (!await delay.wait(const Duration(milliseconds: 500)) ||
+          round != _round) {
+        return;
+      }
+      await _makeBotMove(round);
     }
   }
 
@@ -170,7 +189,7 @@ class MemoryController extends ChangeNotifier {
   /// Easy - random moves
   /// Medium - remembers some cards
   /// Hard - strong memory, smart strategy
-  Future<void> _makeBotMove() async {
+  Future<void> _makeBotMove(int round) async {
     if (gameOver || canFlip == false) {
       return;
     }
@@ -178,6 +197,11 @@ class MemoryController extends ChangeNotifier {
     int firstIndex = -1;
     int secondIndex = -1;
 
+    final memoryEntries = botMemory.entries
+        .where(
+          (entry) => !cards[entry.key].isMatched && !cards[entry.key].isFlipped,
+        )
+        .toList();
     switch (player2.botLevel) {
       case 0: // Easy - random moves
         firstIndex = _getRandomUnmatchedCard();
@@ -188,8 +212,7 @@ class MemoryController extends ChangeNotifier {
 
       case 1: // Medium - some memory
         // 60% chance to use memory if available
-        if (botMemory.length >= 2 && Random().nextInt(100) < 60) {
-          final memoryEntries = botMemory.entries.toList();
+        if (memoryEntries.length >= 2 && Random().nextInt(100) < 60) {
           firstIndex = memoryEntries[0].key;
           // Try to find matching card in memory
           for (var entry in memoryEntries) {
@@ -214,8 +237,7 @@ class MemoryController extends ChangeNotifier {
 
       case 2: // Hard - strong memory with strategic fallback
         // Use memory if available (80% of the time)
-        if (botMemory.length >= 2) {
-          final memoryEntries = botMemory.entries.toList();
+        if (memoryEntries.length >= 2) {
           // Sort to prioritize finding matches
           for (var entry in memoryEntries) {
             if (!cards[entry.key].isMatched) {
@@ -252,10 +274,16 @@ class MemoryController extends ChangeNotifier {
     }
 
     // Flip cards with delay for natural feel
-    await Future.delayed(const Duration(milliseconds: 300));
-    await flipCard(firstIndex);
-    await Future.delayed(const Duration(milliseconds: 500));
-    await flipCard(secondIndex);
+    if (!await delay.wait(const Duration(milliseconds: 300)) || round != _round) {
+      return;
+    }
+    await _flip(firstIndex);
+    if (round != _round ||
+        !await delay.wait(const Duration(milliseconds: 500)) ||
+        round != _round) {
+      return;
+    }
+    await _flip(secondIndex);
   }
 
   /// Get a random unmatched card index

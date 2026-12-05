@@ -20,6 +20,8 @@ class Fruit {
   final Body body;
   double danger = 0;
   bool entered = false;
+  bool get aboveDangerLine =>
+      entered && body.position.y - radii[tier] < Orchard.dangerLine;
 }
 
 class Orchard {
@@ -36,7 +38,23 @@ class Orchard {
   late int current, next;
   int serial = 0, score = 0, combo = 0, largest = 0;
   double cooldown = 0, chain = 0, warning = 0;
+  static const double dangerLine = 2;
   bool over = false;
+  bool _usedContinue = false;
+  bool get canContinueAfterGameOver => over && !_usedContinue;
+
+  void continueAfterGameOver() {
+    if (!canContinueAfterGameOver) return;
+    _usedContinue = true;
+    for (final fruit in fruits.where((f) => f.aboveDangerLine).toList()) {
+      fruits.remove(fruit);
+      world.destroyBody(fruit.body);
+    }
+    warning = 0;
+    cooldown = 0;
+    over = false;
+  }
+
   void Function(Vector2, int, int)? onMerge;
   int roll() {
     final n = random.nextInt(10);
@@ -126,8 +144,10 @@ class Orchard {
     warning = 0;
     for (final f in fruits) {
       final y = f.body.position.y;
-      if (y >= 2 || f.body.linearVelocity.length < .15) f.entered = true;
-      f.danger = f.entered && y - radii[f.tier] < 2 ? f.danger + dt : 0;
+      if (y >= dangerLine || f.body.linearVelocity.length < .15) {
+        f.entered = true;
+      }
+      f.danger = f.aboveDangerLine ? f.danger + dt : 0;
       warning = max(warning, f.danger);
     }
     over = warning >= 2;

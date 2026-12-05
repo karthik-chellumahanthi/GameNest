@@ -23,9 +23,19 @@ class PipeGarden extends LevelSession {
   late List<int> pipes;
   final wet = <int>{};
   bool leaking = false;
+  int? hintCell;
+  @override
+  List<(String, VoidCallback)> get actions => [
+    ...super.actions,
+    ('Hint', () => hintCell = List.generate(pipes.length, (i) => i)
+        .firstWhere((i) => pipes[i] != solvedPipes[level][i])),
+  ];
+  @override
+  String get detail => hintCell == null ? '' : 'Rotate the highlighted pipe to match the gold guide.';
   static const directions = [(0, -1), (1, 0), (0, 1), (-1, 0)];
   @override
   void reset() {
+    hintCell = null;
     pipes = List.of(levels[level]);
     flow();
   }
@@ -52,6 +62,7 @@ class PipeGarden extends LevelSession {
 
   void rotate(int i) {
     pipes[i] = ((pipes[i] << 1) | (pipes[i] >> 3)) & 15;
+    if (i == hintCell && pipes[i] == solvedPipes[level][i]) hintCell = null;
     moves++;
     flow();
     if (!leaking && wet.length == pipes.length) complete();
@@ -76,6 +87,15 @@ class PipeGarden extends LevelSession {
             r.center + Offset(x * r.width / 2, y * r.height / 2),
             paint,
           );
+        }
+      }
+      if (hintCell == i) {
+        final guide = Paint()..color = Colors.amber.shade800..strokeWidth = r.width * .07;
+        c.drawRect(r.deflate(2), Paint()..color = guide.color..style = PaintingStyle.stroke..strokeWidth = 3);
+        for (int d = 0; d < 4; d++) {
+          if ((solvedPipes[level][i] & (1 << d)) == 0) continue;
+          final (x, y) = directions[d];
+          c.drawLine(r.center, r.center + Offset(x*r.width/2, y*r.height/2), guide);
         }
       }
       if (i == 0 || [1, 2, 4, 8].contains(pipes[i])) {

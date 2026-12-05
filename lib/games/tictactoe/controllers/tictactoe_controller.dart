@@ -1,3 +1,4 @@
+import '../../../core/utils/game_delay.dart';
 import 'package:flutter/foundation.dart';
 import '../models/tictactoe_models.dart';
 import '../ai/tictactoe_bot.dart';
@@ -15,6 +16,8 @@ class TicTacToeController extends ChangeNotifier {
   late BotDifficulty botDifficulty;
   late TicTacToeBot? bot;
 
+  final delay = GameDelay();
+  int _round = 0;
   bool gameStarted = false;
 
   /// Initialize game
@@ -24,6 +27,8 @@ class TicTacToeController extends ChangeNotifier {
     String playerXName = 'X',
     String playerOName = 'O',
   }) {
+    delay.cancel();
+    _round++;
     board = TicTacToeBoard();
     playerX = TicTacToePlayer(name: playerXName, symbol: CellState.x);
     playerO = TicTacToePlayer(name: playerOName, symbol: CellState.o);
@@ -43,6 +48,7 @@ class TicTacToeController extends ChangeNotifier {
   /// Play a move
   void playMove(int position) {
     if (!gameStarted || gameStatus != GameStatus.playing) return;
+    if (isPlayingWithBot && currentTurn == playerO.symbol) return;
     if (board.getCell(position).state != CellState.empty) return;
 
     // Player move
@@ -55,7 +61,7 @@ class TicTacToeController extends ChangeNotifier {
 
       // Bot move (if playing with bot and it's bot's turn)
       if (isPlayingWithBot && currentTurn == playerO.symbol) {
-        Future.delayed(const Duration(milliseconds: 500), _makeBotMove);
+        _makeBotMove(_round);
       }
     }
 
@@ -63,7 +69,12 @@ class TicTacToeController extends ChangeNotifier {
   }
 
   /// Make bot move
-  void _makeBotMove() {
+  Future<void> _makeBotMove(int round) async {
+    if (!await delay.wait(const Duration(milliseconds: 500)) ||
+        round != _round ||
+        currentTurn != playerO.symbol) {
+      return;
+    }
     if (!gameStarted || gameStatus != GameStatus.playing || bot == null) return;
 
     final bestMove = bot!.getBestMove(board, playerO.symbol);
@@ -99,10 +110,19 @@ class TicTacToeController extends ChangeNotifier {
 
   /// Restart game (keep scores)
   void restartGame() {
+    delay.cancel();
+    _round++;
     board.reset();
     gameStatus = GameStatus.playing;
     currentTurn = CellState.x;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _round++;
+    delay.cancel();
+    super.dispose();
   }
 
   /// New series (reset scores)
@@ -141,5 +161,4 @@ class TicTacToeController extends ChangeNotifier {
   List<CellState> getBoardState() {
     return board.cells.map((cell) => cell.state).toList();
   }
-
 }

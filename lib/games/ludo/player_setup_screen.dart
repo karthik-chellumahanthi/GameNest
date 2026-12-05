@@ -5,6 +5,7 @@
 // diagonal teams as specified).
 
 import 'package:flutter/material.dart';
+import '../../screens/game_help_screen.dart';
 import 'ludo_models.dart';
 import 'ludo_board.dart' show kPlayerColors;
 import 'ludo_game_screen.dart';
@@ -29,8 +30,10 @@ class _PlayerSetupScreenState extends State<PlayerSetupScreen> {
     PlayerColorEnum.blue,
   ];
 
-  late List<PlayerType> slotTypes =
-      List.generate(4, (i) => i == 0 ? PlayerType.human : PlayerType.bot);
+  late List<PlayerType> slotTypes = List.generate(
+    4,
+    (i) => i == 0 ? PlayerType.human : PlayerType.bot,
+  );
 
   /// In 2-player mode, use diagonally opposite corners (Red top-left vs
   /// Yellow bottom-right) instead of adjacent top corners.
@@ -44,7 +47,10 @@ class _PlayerSetupScreenState extends State<PlayerSetupScreen> {
     final hidePlayerSetup = playerCount == 4 && teamMode;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Ludo — Player Setup')),
+      appBar: AppBar(
+        title: const Text('Ludo — Player Setup'),
+        actions: const [GameHelpButton('ludo')],
+      ),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -107,24 +113,40 @@ class _PlayerSetupScreenState extends State<PlayerSetupScreen> {
     final color = kPlayerColors[slotColor]!;
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
-      child: ListTile(
-        leading: CircleAvatar(backgroundColor: color, radius: 16),
-        title: Text('Player ${slotIds[i]}  •  ${slotColor.label}'),
-        trailing: SegmentedButton<PlayerType>(
-          segments: const [
-            ButtonSegment(
-              value: PlayerType.human,
-              label: Text('Human'),
-              icon: Icon(Icons.person),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Wrap(
+          spacing: 16,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircleAvatar(backgroundColor: color, radius: 16),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text('Player ${slotIds[i]}  •  ${slotColor.label}'),
+                ),
+              ],
             ),
-            ButtonSegment(
-              value: PlayerType.bot,
-              label: Text('Bot'),
-              icon: Icon(Icons.smart_toy),
+            SegmentedButton<PlayerType>(
+              segments: const [
+                ButtonSegment(
+                  value: PlayerType.human,
+                  label: Text('Human'),
+                  icon: Icon(Icons.person),
+                ),
+                ButtonSegment(
+                  value: PlayerType.bot,
+                  label: Text('Bot'),
+                  icon: Icon(Icons.smart_toy),
+                ),
+              ],
+              selected: {slotTypes[i]},
+              onSelectionChanged: (s) => setState(() => slotTypes[i] = s.first),
             ),
           ],
-          selected: {slotTypes[i]},
-          onSelectionChanged: (s) => setState(() => slotTypes[i] = s.first),
         ),
       ),
     );
@@ -179,11 +201,8 @@ class _PlayerSetupScreenState extends State<PlayerSetupScreen> {
 
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => LudoGameScreen(
-          players: players,
-          teamMode: teamMode,
-          teams: teams,
-        ),
+        builder: (_) =>
+            LudoGameScreen(players: players, teamMode: teamMode, teams: teams),
       ),
     );
   }
@@ -194,12 +213,11 @@ class _SectionTitle extends StatelessWidget {
   final String text;
   @override
   Widget build(BuildContext context) => Text(
-        text,
-        style: Theme.of(context)
-            .textTheme
-            .titleMedium
-            ?.copyWith(fontWeight: FontWeight.bold),
-      );
+    text,
+    style: Theme.of(
+      context,
+    ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+  );
 }
 
 class _TeamChip extends StatelessWidget {
@@ -224,7 +242,10 @@ class _TeamChip extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: TextStyle(fontWeight: FontWeight.bold, color: color)),
+          Text(
+            label,
+            style: TextStyle(fontWeight: FontWeight.bold, color: color),
+          ),
           const SizedBox(height: 4),
           Text(members, style: const TextStyle(fontSize: 12)),
         ],

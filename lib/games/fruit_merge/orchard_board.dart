@@ -78,7 +78,12 @@ void fruitArt(Canvas c, Offset p, double r, int tier, double angle) {
 }
 
 class OrchardBoard extends FlameGame {
-  OrchardBoard(this.model, this.changed, this.feedback) {
+  OrchardBoard(
+    this.model,
+    this.changed,
+    this.feedback, {
+    this.waitingForDrop = false,
+  }) {
     model.onMerge = (p, points, combo) {
       bursts.add((Offset(p.x, p.y), points, combo));
       age = 0;
@@ -89,6 +94,7 @@ class OrchardBoard extends FlameGame {
   final void Function() changed, feedback;
   double aim = 4, accumulator = 0, age = 0;
   bool active = true, reduced = false;
+  bool waitingForDrop;
   final bursts = <(Offset, int, int)>[];
   @override
   Color backgroundColor() => const Color(0xfffbefd4);
@@ -100,6 +106,7 @@ class OrchardBoard extends FlameGame {
 
   void drop() {
     if (active) {
+      waitingForDrop = false;
       model.drop(aim);
       point(aim / 8);
       changed();
@@ -109,7 +116,7 @@ class OrchardBoard extends FlameGame {
   @override
   void update(double dt) {
     super.update(dt);
-    if (!active || model.over) return;
+    if (!active || waitingForDrop || model.over) return;
     final before = (model.score, (model.warning * 10).floor(), model.over);
     accumulator += math.min(.1, dt);
     while (accumulator >= 1 / 60) {

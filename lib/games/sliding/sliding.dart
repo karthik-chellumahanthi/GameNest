@@ -37,6 +37,9 @@ class Sliding extends Session {
   bool preview = false;
   int moves = 0, hint = -1;
   double time = 0;
+  Offset? _pressOrigin;
+  int? _pressCell;
+  bool _slidOnDrag = false;
   bool get solved => Iterable<int>.generate(
     tiles.length,
   ).every((i) => tiles[i] == (i + 1) % tiles.length);
@@ -75,8 +78,64 @@ class Sliding extends Session {
     }
   }
 
+  bool _swipeTowardBlank(int fromCell, Offset d) {
+    final dir = swipe(d);
+    if (dir == null) return false;
+    final targetCol = fromCell % columns + dir.$1;
+    final targetRow = fromCell ~/ columns + dir.$2;
+    if (targetCol < 0 ||
+        targetCol >= columns ||
+        targetRow < 0 ||
+        targetRow >= rows) {
+      return false;
+    }
+    if (targetRow * columns + targetCol == blank) {
+      play(fromCell);
+      return true;
+    }
+    return false;
+  }
+
   @override
-  void up(Offset p, Offset d) => play(cell(p));
+  void down(Offset p) {
+    _pressOrigin = p;
+    _pressCell = cell(p);
+    _slidOnDrag = false;
+  }
+
+  @override
+  void drag(Offset p) {
+    if (_slidOnDrag || _pressOrigin == null || _pressCell == null) return;
+    if (_swipeTowardBlank(_pressCell!, p - _pressOrigin!)) {
+      _slidOnDrag = true;
+    }
+  }
+
+  @override
+  void cancel() {
+    _pressOrigin = null;
+    _pressCell = null;
+    _slidOnDrag = false;
+  }
+
+  @override
+  void up(Offset p, Offset d) {
+    final startCell = _pressCell;
+    final alreadySlid = _slidOnDrag;
+    _pressOrigin = null;
+    _pressCell = null;
+    _slidOnDrag = false;
+    if (alreadySlid) return;
+    if (swipe(d) != null) {
+      if (startCell != null) {
+        _swipeTowardBlank(startCell, d);
+      }
+      return;
+    }
+    play(cell(p));
+  }
+  @override
+  bool get needsTick => true;
   @override
   void tick(double dt) {
     time += dt;

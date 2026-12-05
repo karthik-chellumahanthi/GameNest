@@ -19,11 +19,11 @@ const fourSpec = GameSpec(
     ...playerColourSettings,
   },
   Four.new,
-  names: true,
 );
 
 class Four extends Session {
   Four(super.options, super.prefs) : super(id: 'connect_four');
+  static const _matchHistoryKey = 'four_history';
   @override
   int get rows => 6;
   @override
@@ -33,7 +33,10 @@ class Four extends Session {
   int player = 1, fall = -1;
   double animation = 0;
   String round = '';
+  bool _usedAdContinue = false;
+  List<String> _historyBeforeResult = const [];
   bool get bot => mode != 'Two players';
+  bool get canContinueAfterGameOver => bot && finished && !_usedAdContinue && (line.isEmpty || player == 2);
   String name(int p) =>
       p == 2 && bot ? 'Computer' : options['Player $p'] ?? 'Player $p';
   int slot(int col) {
@@ -84,12 +87,37 @@ class Four extends Session {
         result = options['Match'] == 'Casual'
             ? round
             : '${name(player)} wins the series';
-        final old = prefs.getStringList('four_history') ?? [];
-        prefs.setStringList('four_history', [result, ...old.take(9)]);
+        _historyBeforeResult = prefs.getStringList(_matchHistoryKey) ?? [];
+        prefs.setStringList(_matchHistoryKey, [
+          result,
+          ..._historyBeforeResult.take(9),
+        ]);
       }
     } else {
       player = 3 - player;
     }
+  }
+
+  void continueAfterGameOver() {
+    if (!canContinueAfterGameOver) return;
+
+    if (line.isNotEmpty) wins[player - 1]--;
+    prefs.setStringList(_matchHistoryKey, _historyBeforeResult);
+    _usedAdContinue = true;
+    round = '';
+    result = '';
+    line = {};
+    _undoMoves(4);
+  }
+
+  void _undoMoves(int count) {
+    while (count-- > 0 && history.isNotEmpty) {
+      final cell = history.removeLast();
+      player = board[cell];
+      board[cell] = 0;
+    }
+    fall = -1;
+    animation = 0;
   }
 
   int search(int turn, int depth, int alpha, int beta) {
@@ -166,10 +194,17 @@ class Four extends Session {
   @override
   String get status => round.isEmpty
       ? '${name(player)} to drop   ·   ${wins.join(" – ")}'
-      : round;
+      : '${name(1)} ${wins[0]}   ·   ${name(2)} ${wins[1]}';
   @override
-  String get detail =>
-      'Recent matches: ${(prefs.getStringList('four_history') ?? []).take(3).join(' · ')}';
+  String get roundResult => finished ? result : round;
+  @override
+  String get detail {
+    final recent = prefs.getStringList(_matchHistoryKey) ?? [];
+    return recent.isEmpty
+        ? ''
+        : 'Recent matches: ${recent.take(3).join(' · ')}';
+  }
+
   @override
   List<(String, VoidCallback)> get actions => [
     if (round.isNotEmpty && !finished)
@@ -186,19 +221,7 @@ class Four extends Session {
         },
       ),
     if (options['Match'] == 'Casual' && history.isNotEmpty && !finished)
-      (
-        'Undo',
-        () {
-          int count = bot && player == 1 ? 2 : 1;
-          while (count-- > 0 && history.isNotEmpty) {
-            final i = history.removeLast();
-            player = board[i];
-            board[i] = 0;
-          }
-          fall = -1;
-          animation = 0;
-        },
-      ),
+      ('Undo', () => _undoMoves(bot && player == 1 ? 2 : 1)),
   ];
   @override
   void draw(Canvas c, Size s) {

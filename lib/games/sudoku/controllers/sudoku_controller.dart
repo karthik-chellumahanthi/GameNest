@@ -9,11 +9,27 @@ class SudokuController extends ChangeNotifier {
   late SudokuLevel currentLevel;
   late SudokuPlayer player;
 
+  bool started = false;
+  bool _paused = false;
   int hearts = 3;
   int elapsedSeconds = 0;
   bool gameOver = false;
   bool levelComplete = false;
+  bool _usedContinue = false;
+  bool get canContinueAfterGameOver =>
+      gameOver && !levelComplete && hearts == 0 && !_usedContinue;
+
+  void continueAfterGameOver() {
+    if (!canContinueAfterGameOver) return;
+    _usedContinue = true;
+    hearts = 1;
+    gameOver = false;
+    startTimer();
+    notifyListeners();
+  }
+
   Timer? gameTimer;
+  Future<void>? _pendingSave;
 
   // Number pad state
   int? selectedNumber;
@@ -25,7 +41,11 @@ class SudokuController extends ChangeNotifier {
   /// Initialize game
   void initGame({required String difficulty, int? startLevel}) {
     // Load level
-    int levelNum = startLevel ?? 1;
+    final levelNum = (startLevel ?? 1).clamp(1, 100);
+    started = true;
+    selectedNumber = selectedRow = selectedCol = null;
+    hintMode = false;
+    hintError = null;
     currentLevel = SudokuLevelData.getLevel(difficulty, levelNum);
 
     // Create board from puzzle
@@ -35,6 +55,7 @@ class SudokuController extends ChangeNotifier {
     player = SudokuPlayer(currentLevel: levelNum, difficulty: difficulty);
 
     hearts = 3;
+    _usedContinue = false;
     elapsedSeconds = 0;
     gameOver = false;
     levelComplete = false;
@@ -62,6 +83,7 @@ class SudokuController extends ChangeNotifier {
   /// Start timer
   void startTimer() {
     gameTimer?.cancel();
+    if (!started || gameOver || _paused) return;
     gameTimer = Timer.periodic(Duration(seconds: 1), (_) {
       elapsedSeconds++;
       notifyListeners();
@@ -73,12 +95,23 @@ class SudokuController extends ChangeNotifier {
     gameTimer?.cancel();
   }
 
+  void pause() {
+    _paused = true;
+    stopTimer();
+  }
+
+  void resume() {
+    _paused = false;
+    startTimer();
+  }
+
   /// Set cell value
   void setCellValue(int row, int col, int value) {
     if (gameOver || levelComplete) return;
 
     final cell = board.getCell(row, col);
 
+    if (cell.isInitial) return;
     // Check if it's valid
     final isCorrect = value == board.solution[row][col];
 
@@ -95,16 +128,7 @@ class SudokuController extends ChangeNotifier {
       }
     }
 
-    // Check if puzzle is solved
-    if (board.isSolved()) {
-      levelComplete = true;
-      gameOver = true;
-      stopTimer();
-      player.score = _calculateScore();
-      player.nextLevel();
-      // Save progress to local storage
-      saveProgress();
-    }
+    _finishIfSolved();
 
     notifyListeners();
   }
@@ -138,22 +162,21 @@ class SudokuController extends ChangeNotifier {
         selectedRow = null;
         selectedCol = null;
 
-        // Check if puzzle is solved after hint
-        if (board.isSolved()) {
-          levelComplete = true;
-          gameOver = true;
-          stopTimer();
-          player.score = _calculateScore();
-          player.nextLevel();
-          // Save progress to local storage
-          saveProgress();
-        }
+        _finishIfSolved();
       } else {
         // Show error if user selected filled cell
         hintError = 'Select empty cell';
       }
       notifyListeners();
     }
+  }
+
+  void _finishIfSolved() {
+    if (!board.isSolved()) return;
+    gameOver = levelComplete = true;
+    stopTimer();
+    player.score = _calculateScore();
+    _pendingSave = saveProgress();
   }
 
   /// Clear all user inputs
@@ -200,7 +223,7 @@ class SudokuController extends ChangeNotifier {
 
   /// Go to next level
   void nextLevel() {
-    if (player.currentLevel < 100) {
+    if (levelComplete && player.currentLevel < 100) {
       initGame(
         difficulty: player.difficulty,
         startLevel: player.currentLevel + 1,
@@ -245,8 +268,16 @@ class SudokuController extends ChangeNotifier {
       return;
     }
 
-    selectedRow = row;
-    selectedCol = col;
+    if (isInitialCell(row, col) || gameOver) return;
+    if (selectedNumber != null) {
+      setCellValue(row, col, selectedNumber!);
+      selectedNumber = selectedRow = selectedCol = null;
+    } else if (selectedRow == row && selectedCol == col) {
+      selectedRow = selectedCol = null;
+    } else {
+      selectedRow = row;
+      selectedCol = col;
+    }
     hintError = null;
     notifyListeners();
   }
@@ -270,16 +301,22 @@ class SudokuController extends ChangeNotifier {
 
   /// Save current progress to local storage
   Future<void> saveProgress() async {
-    final prefs = await SharedPreferences.getInstance();
     final key = 'sudoku_current_level_${player.difficulty.toLowerCase()}';
-    await prefs.setInt(key, player.currentLevel);
+    final next = (player.currentLevel + 1).clamp(1, 100);
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.get(key);
+    if (saved is! int || saved < next || saved > 100) {
+      await prefs.setInt(key, next);
+    }
   }
 
   /// Load saved progress for a difficulty
   Future<int> loadSavedLevel(String difficulty) async {
+    await _pendingSave;
     final prefs = await SharedPreferences.getInstance();
     final key = 'sudoku_current_level_${difficulty.toLowerCase()}';
-    return prefs.getInt(key) ?? 1; // Default to level 1 if no saved progress
+    final saved = prefs.get(key);
+    return saved is int ? saved.clamp(1, 100) : 1;
   }
 
   @override

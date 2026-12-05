@@ -21,7 +21,12 @@ class Tower extends Session {
   int get columns => 1;
   @override
   double get aspect => .78;
-  final blocks = <Rect>[const Rect.fromLTWH(.2, 0, .6, .065)];
+  static const initialWidth = .6;
+  static const _blockMissed = 'Block missed';
+  bool _usedAdContinue = false;
+  bool get canContinueAfterGameOver =>
+      result == _blockMissed && !_usedAdContinue;
+  final blocks = <Rect>[const Rect.fromLTWH(.2, 0, initialWidth, .065)];
   double x = 0, dir = 1, camera = 0, comboFlash = 0;
   int score = 0, streak = 0;
   final debris = <(Rect, double, double)>[];
@@ -54,7 +59,7 @@ class Tower extends Session {
     final perfect = (x - base.left).abs() < .018;
     var left = max(base.left, x), right = min(base.right, x + base.width);
     if (right <= left) {
-      result = 'Tower complete';
+      result = _blockMissed;
       return;
     }
     final top = -blocks.length * .065;
@@ -67,8 +72,9 @@ class Tower extends Session {
       HapticFeedback.lightImpact();
       if (streak % 5 == 0) {
         score += 10;
-        left = max(0, left - .035);
-        right = min(1, right + .035);
+        final width = min(initialWidth, base.width + .07);
+        left = (base.center.dx - width / 2).clamp(0.0, 1 - width);
+        right = left + width;
       }
     } else {
       streak = 0;
@@ -95,6 +101,20 @@ class Tower extends Session {
     record(blocks.length - 1);
     dir = blocks.length.isEven ? 1 : -1;
     x = dir == 1 ? 0 : 1 - blocks.last.width;
+  }
+
+  void continueAfterGameOver() {
+    if (!canContinueAfterGameOver) return;
+
+    final top = blocks.last;
+    final width = (top.width + initialWidth) / 2;
+    final left = (top.center.dx - width / 2).clamp(0.0, 1 - width);
+    blocks[blocks.length - 1] = Rect.fromLTWH(left, top.top, width, top.height);
+    x = dir > 0 ? 0 : 1 - width;
+    streak = 0;
+    comboFlash = 0;
+    _usedAdContinue = true;
+    result = '';
   }
 
   @override

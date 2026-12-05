@@ -49,6 +49,30 @@ class LudoController extends ChangeNotifier {
   CaptureEvent? lastCapture;
   bool extraTurnPending = false;
   Timer? _noMoveTimer;
+  int _humanRolls = 0, _nextOfferRoll = 0;
+
+  int get releaseOfferCount {
+    if (status != GameStatus.rolling || diceRolledThisTurn || isCurrentPlayerBot ||
+        _humanRolls < _nextOfferRoll ||
+        players.where((p) => p.type == PlayerType.human).length != 1) {
+      return 0;
+    }
+    if (currentPlayer.coins.any((c) => !c.isAtBase && !c.isFinished)) return 0;
+    return min(2, currentPlayer.coins.where((c) => c.isAtBase).length);
+  }
+
+  void answerReleaseOffer(bool accepted) {
+    final count = releaseOfferCount;
+    if (count == 0) return;
+    if (accepted) {
+      for (final coin in currentPlayer.coins.where((c) => c.isAtBase).take(count)) {
+        coin.pathIndex = 0;
+      }
+    } else {
+      _nextOfferRoll = _humanRolls + 6;
+    }
+    notifyListeners();
+  }
 
   LudoPlayer get currentPlayer => players[currentPlayerIndex];
 
@@ -76,6 +100,7 @@ class LudoController extends ChangeNotifier {
   int rollDice({bool autoAdvanceOnNoMove = true}) {
     if (diceRolledThisTurn || status == GameStatus.gameOver) return diceValue;
     _noMoveTimer?.cancel();
+    if (!isCurrentPlayerBot) _humanRolls++;
     diceValue = 1 + _random.nextInt(6);
     diceRolledThisTurn = true;
     status = GameStatus.moving;
@@ -442,6 +467,7 @@ class LudoController extends ChangeNotifier {
   // ---------------------------------------------------------------------
 
   void restart() {
+    _humanRolls = _nextOfferRoll = 0;
     _noMoveTimer?.cancel();
     for (final p in players) {
       for (final c in p.coins) {

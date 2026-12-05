@@ -19,6 +19,14 @@ import '../color_connect/color_connect.dart';
 import '../tower/tower.dart';
 import '../word_search/word_search.dart';
 import '../boxes/boxes.dart';
+import '../block_blast/block_blast.dart';
+import '../gem_crush/gem_crush.dart';
+import '../tube_sort/tube_sort.dart';
+import '../solitaire/solitaire.dart';
+import '../nonogram/nonogram.dart';
+import '../checkers/checkers.dart';
+import '../reversi/reversi.dart';
+import '../sky_dash/sky_dash.dart';
 
 const arcadeGames = <GameSpec>[
   snakeSpec,
@@ -41,4 +49,12 @@ const arcadeGames = <GameSpec>[
   signalSortSpec,
   beatEchoSpec,
   balanceCargoSpec,
+  blockBlastSpec,
+  gemCrushSpec,
+  tubeSortSpec,
+  solitaireSpec,
+  nonogramSpec,
+  checkersSpec,
+  reversiSpec,
+  skyDashSpec,
 ];

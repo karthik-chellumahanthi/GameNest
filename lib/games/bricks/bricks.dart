@@ -11,6 +11,7 @@ const brickSpec = GameSpec(
     'Mode': ['Arcade'],
   },
   Bricks.new,
+  iconAsset: 'assets/arcade/brick_breaker_icon.webp',
 );
 
 class Brick {
@@ -29,6 +30,8 @@ class Ball {
 }
 
 class Bricks extends Session {
+  static const _gameOver = 'Game over';
+
   Bricks(super.options, super.prefs) : super(id: 'bricks') {
     buildLevel();
   }
@@ -36,7 +39,9 @@ class Bricks extends Session {
   int get columns => 1;
   @override
   double get aspect => .74;
-  int level = 1, score = 0, lives = 3;
+  int level = 1, score = 0, lives = 1;
+  bool _usedAdContinue = false;
+  bool get canContinueAfterGameOver => result == _gameOver && !_usedAdContinue;
   double paddle = .5, clock = 0, wide = 0, slow = 0, shield = 0;
   final bricks = <Brick>[], balls = <Ball>[], drops = <(Offset, int)>[];
   double get width => wide > 0 ? 0.3 : .19;
@@ -97,7 +102,13 @@ class Bricks extends Session {
   }
 
   @override
-  bool get continuous => true;
+  bool get continuous =>
+      balls.isNotEmpty ||
+      drops.isNotEmpty ||
+      wide > 0 ||
+      slow > 0 ||
+      shield > 0 ||
+      bricks.any((brick) => brick.moving);
   @override
   void tick(double dt) {
     dt = min(dt, .1);
@@ -175,15 +186,24 @@ class Bricks extends Session {
       level++;
       buildLevel();
     } else if (falling && balls.isEmpty) {
-      if (--lives == 0) result = 'Game over';
+      if (--lives == 0) result = _gameOver;
     }
+  }
+
+  void continueAfterGameOver() {
+    if (!canContinueAfterGameOver) return;
+    _usedAdContinue = true;
+    lives = 1;
+    result = '';
   }
 
   @override
   String get status =>
       'Level $level   ·   $score pts   ·   ♥ $lives   ·   Best $best';
   @override
-  String get detail => balls.isEmpty
+  String get detail => finished
+      ? 'No balls left'
+      : balls.isEmpty
       ? 'Tap to launch'
       : '↔ Wide   •   ✣ Multiball   •   ◷ Slow   •   ♥ Life   •   ▰ Shield';
   @override

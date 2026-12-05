@@ -128,12 +128,12 @@ class GameState {
 class PowerUpState {
   bool isActive = false;
   EmojiType type = EmojiType.star;
-  late DateTime startTime;
+  double elapsedSeconds = 0;
   late Duration duration;
 
   void activate(EmojiType powerUpType) {
     type = powerUpType;
-    startTime = DateTime.now();
+    elapsedSeconds = 0;
     isActive = true;
 
     switch (powerUpType) {
@@ -149,12 +149,11 @@ class PowerUpState {
   }
 
   bool isExpired() {
-    return DateTime.now().difference(startTime) > duration;
+    return elapsedSeconds >= duration.inMilliseconds / 1000;
   }
 
   double getTimeRemaining() {
-    final elapsed = DateTime.now().difference(startTime).inMilliseconds / 1000;
-    final remaining = duration.inMilliseconds / 1000 - elapsed;
+    final remaining = duration.inMilliseconds / 1000 - elapsedSeconds;
     return remaining > 0 ? remaining : 0;
   }
 }

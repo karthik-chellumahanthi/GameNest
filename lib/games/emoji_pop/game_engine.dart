@@ -42,11 +42,26 @@ class EmojiPopGame extends ChangeNotifier {
 
   /// Current spawn interval in seconds, scaling down as speedMultiplier rises.
   double get currentSpawnInterval => max(
-        difficulty.minSpawnRateSeconds,
-        baseSpawnRate / gameState.speedMultiplier,
-      );
+    difficulty.minSpawnRateSeconds,
+    baseSpawnRate / gameState.speedMultiplier,
+  );
+
+  bool _usedContinue = false;
+  bool get canContinueAfterGameOver => gameState.isGameOver && !_usedContinue;
+
+  void continueAfterGameOver() {
+    if (!canContinueAfterGameOver) return;
+    _usedContinue = true;
+    activeEmojis.clear();
+    _spawnAccumulator = 0;
+    gameState.lives = 1;
+    gameState.isPaused = true;
+    gameState.isGameOver = false;
+    notifyListeners();
+  }
 
   void startGame() {
+    _usedContinue = false;
     _gameLoop?.cancel();
     gameState.reset();
     powerUpState = PowerUpState();
@@ -56,16 +71,19 @@ class EmojiPopGame extends ChangeNotifier {
     _spawnAccumulator = 0;
     frameCount = 0;
 
-    // Start the game loop
-    const frameDuration = Duration(milliseconds: 16); // ~60 FPS
-    _gameLoop = Timer.periodic(frameDuration, (_) {
-      update(16 / 1000); // ~16ms per frame
-    });
+    _startLoop();
 
     // Spawn initial wave immediately
     _spawnWave();
 
     notifyListeners();
+  }
+
+  void _startLoop() {
+    _gameLoop = Timer.periodic(
+      const Duration(milliseconds: 16),
+      (_) => update(.016),
+    );
   }
 
   void stopGame() {
@@ -87,6 +105,7 @@ class EmojiPopGame extends ChangeNotifier {
     }
 
     // Check and deactivate expired power-ups
+    if (powerUpState.isActive) powerUpState.elapsedSeconds += deltaTime;
     if (powerUpState.isActive && powerUpState.isExpired()) {
       powerUpState.isActive = false;
     }
@@ -124,7 +143,8 @@ class EmojiPopGame extends ChangeNotifier {
       // Update vertical and optional horizontal sway position
       emoji.y += currentSpeed * deltaTime;
       if (emoji.swayAmplitude > 0) {
-        final nextX = emoji.baseX +
+        final nextX =
+            emoji.baseX +
             sin(emoji.ageSeconds * emoji.swayFrequency + emoji.swayPhase) *
                 emoji.swayAmplitude;
         emoji.x = nextX.clamp(minX, maxX);
@@ -144,6 +164,7 @@ class EmojiPopGame extends ChangeNotifier {
           if (gameState.lives <= 0) {
             gameState.isGameOver = true;
             stopGame();
+            break;
           }
         }
       }
@@ -235,10 +256,11 @@ class EmojiPopGame extends ChangeNotifier {
   }
 
   void tapEmoji(EmojiObject emoji) {
-    if (emoji.isTapped || gameState.isGameOver) return;
+    if (emoji.isTapped || gameState.isGameOver || gameState.isPaused) return;
 
     emoji.isTapped = true;
-    final isStarActive = powerUpState.isActive &&
+    final isStarActive =
+        powerUpState.isActive &&
         !powerUpState.isExpired() &&
         powerUpState.type == EmojiType.star;
     final scoreMultiplier = isStarActive ? 2 : 1;
@@ -288,7 +310,13 @@ class EmojiPopGame extends ChangeNotifier {
   }
 
   void pauseGame() {
+    if (gameState.isGameOver) return;
     gameState.isPaused = !gameState.isPaused;
+    if (gameState.isPaused) {
+      stopGame();
+    } else {
+      _startLoop();
+    }
     notifyListeners();
   }
 

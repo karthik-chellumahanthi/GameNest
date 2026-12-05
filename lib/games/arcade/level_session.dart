@@ -7,6 +7,7 @@ abstract class LevelSession extends Session {
   }
   int get unlocked => (prefs.getInt('${id}_unlocked') ?? 0).clamp(0, 14);
   late int level;
+  bool levelComplete = false;
   int moves = 0;
   @override
   String get recordKey => '${id}_level_$level';
@@ -17,11 +18,13 @@ abstract class LevelSession extends Session {
   void select(int value) {
     level = value;
     moves = 0;
+    levelComplete = false;
     result = '';
     reset();
   }
 
   void complete() {
+    levelComplete = true;
     result = 'Level ${level + 1} complete!';
     record(moves, lowest: true);
     if (level == unlocked && level < 14) {

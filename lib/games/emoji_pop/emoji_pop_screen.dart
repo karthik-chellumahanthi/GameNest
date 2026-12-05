@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:game_nest/core/utils/dialog_helper.dart';
 import 'package:flutter/services.dart';
 import 'game_engine.dart';
 import 'models.dart';
@@ -18,7 +19,8 @@ class EmojiPopScreen extends StatefulWidget {
 }
 
 class _EmojiPopScreenState extends State<EmojiPopScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  int _interruptions = 0;
   late EmojiPopGame game;
   late AnimationController _popAnimationController;
   late AnimationController _scorePopController;
@@ -41,6 +43,7 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     highScoreService = HighScoreService();
     audioService = AudioService();
     _popAnimationController = AnimationController(
@@ -74,6 +77,15 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
     }
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed || !_gameInitialized) return;
+    _interruptions++;
+    if (!game.gameState.isPaused && !game.gameState.isGameOver) {
+      game.pauseGame();
+    }
+  }
+
   void _loadHighScore() async {
     final score = await highScoreService.getHighScore(widget.difficulty);
     if (mounted) {
@@ -89,16 +101,16 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
     final powerActive = game.powerUpState.isActive;
 
     // Update high score for the active difficulty if beaten
-    if (state.isGameOver && lastHighScore != null && state.score > lastHighScore!) {
+    if (state.isGameOver &&
+        lastHighScore != null &&
+        state.score > lastHighScore!) {
       _beatHighScoreThisRound = true;
-      highScoreService.saveHighScore(
-        state.score,
-        widget.difficulty,
-      );
+      highScoreService.saveHighScore(state.score, widget.difficulty);
       lastHighScore = state.score;
     }
 
-    final screenStateChanged = state.score != _lastScore ||
+    final screenStateChanged =
+        state.score != _lastScore ||
         state.lives != _lastLives ||
         state.combo != _lastCombo ||
         state.isPaused != _lastIsPaused ||
@@ -160,6 +172,7 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
   Future<void> _confirmExit() async {
     if (_exitDialogOpen || !mounted) return;
     _exitDialogOpen = true;
+    final interruptions = _interruptions;
     final wasPaused = game.gameState.isPaused;
     if (!wasPaused && !game.gameState.isGameOver) {
       game.pauseGame();
@@ -187,13 +200,16 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
     if (!mounted) return;
     if (shouldExit == true) {
       Navigator.of(context).pop();
-    } else if (!wasPaused && game.gameState.isPaused) {
+    } else if (!wasPaused &&
+        game.gameState.isPaused &&
+        interruptions == _interruptions) {
       game.pauseGame();
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     game.removeListener(_onGameStateChanged);
     game.dispose();
     _popAnimationController.dispose();
@@ -498,66 +514,78 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
           ),
         ),
         child: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Text(
-                'GAME OVER',
-                style: TextStyle(
-                  fontSize: 56,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.red,
-                ),
-              ),
-              const SizedBox(height: 32),
-              Text(
-                'FINAL SCORE',
-                style: TextStyle(fontSize: 20, color: Colors.white70),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '${game.gameState.score}',
-                style: const TextStyle(
-                  fontSize: 48,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.amber,
-                ),
-              ),
-              if (_beatHighScoreThisRound)
-                Column(
-                  children: [
-                    const SizedBox(height: 24),
-                    const Text(
-                      '🎉 NEW HIGH SCORE! 🎉',
-                      style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.amber,
-                      ),
-                    ),
-                  ],
-                ),
-              const SizedBox(height: 48),
-              ElevatedButton.icon(
-                onPressed: _startGame,
-                icon: const Icon(Icons.replay),
-                label: const Text('Play Again'),
-                style: ElevatedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 32,
-                    vertical: 16,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Text(
+                  'GAME OVER',
+                  style: TextStyle(
+                    fontSize: 56,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.red,
                   ),
-                  backgroundColor: Colors.amber,
-                  foregroundColor: Colors.black,
                 ),
-              ),
-              const SizedBox(height: 16),
-              ElevatedButton.icon(
-                onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.home),
-                label: const Text('Back to Home'),
-              ),
-            ],
+                const SizedBox(height: 32),
+                Text(
+                  'FINAL SCORE',
+                  style: TextStyle(fontSize: 20, color: Colors.white70),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '${game.gameState.score}',
+                  style: const TextStyle(
+                    fontSize: 48,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.amber,
+                  ),
+                ),
+                if (_beatHighScoreThisRound)
+                  Column(
+                    children: [
+                      const SizedBox(height: 24),
+                      const Text(
+                        '🎉 NEW HIGH SCORE! 🎉',
+                        style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.amber,
+                        ),
+                      ),
+                    ],
+                  ),
+                const SizedBox(height: 24),
+                if (game.canContinueAfterGameOver) ...[
+                  const Text(
+                    'Restore one life and resume on a clear field.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white),
+                  ),
+                  ContinueRewardButtons(onReward: () { game.continueAfterGameOver(); }),
+                  const SizedBox(height: 12),
+                ],
+                ElevatedButton.icon(
+                  onPressed: _startGame,
+                  icon: const Icon(Icons.replay),
+                  label: const Text('Play Again'),
+                  style: ElevatedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 32,
+                      vertical: 16,
+                    ),
+                    backgroundColor: Colors.amber,
+                    foregroundColor: Colors.black,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                ElevatedButton.icon(
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.home),
+                  label: const Text('Back to Home'),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -638,10 +666,7 @@ class EmojiWidget extends StatelessWidget {
       child: Material(
         color: Colors.transparent,
         child: Center(
-          child: Text(
-            emoji.type.icon,
-            style: TextStyle(fontSize: size * 0.72),
-          ),
+          child: Text(emoji.type.icon, style: TextStyle(fontSize: size * 0.72)),
         ),
       ),
     );

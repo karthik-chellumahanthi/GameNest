@@ -3,153 +3,78 @@ import '../models/sudoku_models.dart';
 
 /// Sudoku puzzle data repository with 100 levels per difficulty
 class SudokuLevelData {
-  static final List<SudokuLevel> easyDifficultyLevels =
-      _generateEasyDifficultyLevels();
-  static final List<SudokuLevel> mediumDifficultyLevels =
-      _generateMediumDifficultyLevels();
-  static final List<SudokuLevel> hardDifficultyLevels =
-      _generateHardDifficultyLevels();
+  static final _cache = <(String, int), SudokuLevel>{};
 
-  /// Get level by difficulty and level number
   static SudokuLevel getLevel(String difficulty, int levelNumber) {
-    assert(
-      levelNumber >= 1 && levelNumber <= 100,
-      'Level must be between 1 and 100',
-    );
-
-    switch (difficulty) {
-      case 'Easy':
-        return easyDifficultyLevels[levelNumber - 1];
-      case 'Medium':
-        return mediumDifficultyLevels[levelNumber - 1];
-      case 'Hard':
-        return hardDifficultyLevels[levelNumber - 1];
-      default:
-        return easyDifficultyLevels[levelNumber - 1];
-    }
-  }
-
-  /// Generate 100 easy difficulty Sudoku puzzles
-  static List<SudokuLevel> _generateEasyDifficultyLevels() {
-    return List.generate(100, (index) {
-      final levelNum = index + 1;
-      final seed = levelNum * 12345;
-      return SudokuLevel(
-        levelNumber: levelNum,
-        difficulty: 'Easy',
-        puzzle: _createEasySudokuPuzzle(seed),
-        solution: _createEasySudokuSolution(seed),
+    RangeError.checkValueInInterval(levelNumber, 1, 100, 'levelNumber');
+    return _cache.putIfAbsent((difficulty, levelNumber), () {
+      final (seed, solutionOffset, maskOffset, blanks) = switch (difficulty) {
+        'Hard' => (99999, 20000, 200, 55),
+        'Medium' => (54321, 10000, 100, 45),
+        _ => (12345, 0, 0, 35),
+      };
+      final solution = _generateValidSudoku(
+        levelNumber * seed + solutionOffset,
       );
+      final random = Random(levelNumber * seed + maskOffset);
+      // Retry a different removal order if this one runs out of removable clues.
+      while (true) {
+        final puzzle = [
+          for (final row in solution) [...row],
+        ];
+        final order = List.generate(81, (i) => i)..shuffle(random);
+        var removed = 0;
+        for (final index in order) {
+          final row = index ~/ 9, col = index % 9;
+          puzzle[row][col] = 0;
+          if (_solutions(puzzle) != 1) {
+            puzzle[row][col] = solution[row][col];
+          } else if (++removed == blanks) {
+            return SudokuLevel(
+              levelNumber: levelNumber,
+              difficulty: difficulty,
+              puzzle: puzzle,
+              solution: solution,
+            );
+          }
+        }
+      }
     });
   }
 
-  /// Generate 100 medium difficulty Sudoku puzzles
-  static List<SudokuLevel> _generateMediumDifficultyLevels() {
-    return List.generate(100, (index) {
-      final levelNum = index + 1;
-      final seed = levelNum * 54321;
-      return SudokuLevel(
-        levelNumber: levelNum,
-        difficulty: 'Medium',
-        puzzle: _createMediumSudokuPuzzle(seed),
-        solution: _createMediumSudokuSolution(seed),
-      );
-    });
-  }
-
-  /// Generate 100 hard difficulty Sudoku puzzles
-  static List<SudokuLevel> _generateHardDifficultyLevels() {
-    return List.generate(100, (index) {
-      final levelNum = index + 1;
-      final seed = levelNum * 99999;
-      return SudokuLevel(
-        levelNumber: levelNum,
-        difficulty: 'Hard',
-        puzzle: _createHardSudokuPuzzle(seed),
-        solution: _createHardSudokuSolution(seed),
-      );
-    });
-  }
-
-  // Easy difficulty puzzles (35 empty cells)
-  static List<List<int>> _createEasySudokuPuzzle(int seed) {
-    final solution = _createEasySudokuSolution(seed);
-    final puzzle = [
-      for (var row in solution) [...row],
-    ];
-
-    // Remove exactly 35 cells strategically
-    int removed = 0;
-    const targetEmpty = 35;
-    final positions = List.generate(81, (i) => i);
-    _shuffleList(positions, seed);
-
-    for (int idx in positions) {
-      if (removed >= targetEmpty) break;
-      final i = idx ~/ 9;
-      final j = idx % 9;
-      puzzle[i][j] = 0;
-      removed++;
+  // Search the most constrained cell first and stop at the second solution.
+  static int _solutions(List<List<int>> board) {
+    var bestMask = 0, bestRow = -1, bestCol = -1, fewest = 10;
+    for (var r = 0; r < 9; r++) {
+      for (var c = 0; c < 9; c++) {
+        if (board[r][c] != 0) continue;
+        var mask = 0, count = 0;
+        for (var d = 1; d <= 9; d++) {
+          if (_isValidMove(board, r, c, d)) {
+            mask |= 1 << d;
+            count++;
+          }
+        }
+        if (count == 0) return 0;
+        if (count < fewest) {
+          fewest = count;
+          bestRow = r;
+          bestCol = c;
+          bestMask = mask;
+          if (count == 1) break;
+        }
+      }
+      if (fewest == 1) break;
     }
-    return puzzle;
-  }
-
-  static List<List<int>> _createEasySudokuSolution(int seed) {
-    return _generateValidSudoku(seed);
-  }
-
-  // Medium difficulty puzzles (45 empty cells)
-  static List<List<int>> _createMediumSudokuPuzzle(int seed) {
-    final solution = _createMediumSudokuSolution(seed);
-    final puzzle = [
-      for (var row in solution) [...row],
-    ];
-
-    // Remove exactly 45 cells strategically
-    int removed = 0;
-    const targetEmpty = 45;
-    final positions = List.generate(81, (i) => i);
-    _shuffleList(positions, seed + 100);
-
-    for (int idx in positions) {
-      if (removed >= targetEmpty) break;
-      final i = idx ~/ 9;
-      final j = idx % 9;
-      puzzle[i][j] = 0;
-      removed++;
+    if (bestRow == -1) return 1;
+    var solutions = 0;
+    for (var d = 1; d <= 9 && solutions < 2; d++) {
+      if (bestMask & (1 << d) == 0) continue;
+      board[bestRow][bestCol] = d;
+      solutions += _solutions(board);
     }
-    return puzzle;
-  }
-
-  static List<List<int>> _createMediumSudokuSolution(int seed) {
-    return _generateValidSudoku(seed + 10000);
-  }
-
-  // Hard difficulty puzzles (55 empty cells)
-  static List<List<int>> _createHardSudokuPuzzle(int seed) {
-    final solution = _createHardSudokuSolution(seed);
-    final puzzle = [
-      for (var row in solution) [...row],
-    ];
-
-    // Remove exactly 55 cells strategically
-    int removed = 0;
-    const targetEmpty = 55;
-    final positions = List.generate(81, (i) => i);
-    _shuffleList(positions, seed + 200);
-
-    for (int idx in positions) {
-      if (removed >= targetEmpty) break;
-      final i = idx ~/ 9;
-      final j = idx % 9;
-      puzzle[i][j] = 0;
-      removed++;
-    }
-    return puzzle;
-  }
-
-  static List<List<int>> _createHardSudokuSolution(int seed) {
-    return _generateValidSudoku(seed + 20000);
+    board[bestRow][bestCol] = 0;
+    return solutions;
   }
 
   /// Generate a valid solved Sudoku using simple algorithm

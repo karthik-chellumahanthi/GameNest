@@ -176,20 +176,19 @@ class LudoPaths {
 
   static const List<int> center = [7, 7];
 
-  /// Base-yard slot coordinates (2x2 arrangement) inside each colored
-  /// corner square, used to place coins that are still at home.
+  /// Base-slot centers in grid units, measured from the board's top left.
   static final Map<PlayerColorEnum, List<List<int>>> baseSlots = {
     PlayerColorEnum.red: [
       [2, 2], [4, 2], [2, 4], [4, 4],
     ],
     PlayerColorEnum.green: [
-      [10, 2], [12, 2], [10, 4], [12, 4],
+      [11, 2], [13, 2], [11, 4], [13, 4],
     ],
     PlayerColorEnum.yellow: [
-      [10, 10], [12, 10], [10, 12], [12, 12],
+      [11, 11], [13, 11], [11, 13], [13, 13],
     ],
     PlayerColorEnum.blue: [
-      [2, 10], [4, 10], [2, 12], [4, 12],
+      [2, 11], [4, 11], [2, 13], [4, 13],
     ],
   };
 

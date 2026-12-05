@@ -15,10 +15,9 @@ class _BotSearchRequest {
 }
 
 ChessMove? _runBotSearch(_BotSearchRequest req) {
-  return ChessBot(random: Random(req.seed)).chooseMove(
-    req.engine,
-    req.difficulty,
-  );
+  return ChessBot(
+    random: Random(req.seed),
+  ).chooseMove(req.engine, req.difficulty);
 }
 
 class ChessBot {
@@ -149,7 +148,7 @@ class ChessBot {
 
     if (depth <= 0) {
       if (quiesce) {
-        return _quiescence(engine, alpha, beta, sideToMove, 2);
+        return _quiescence(engine, alpha, beta, 2, legalMoves);
       }
       return _evaluateFor(engine, sideToMove);
     }
@@ -176,29 +175,43 @@ class ChessBot {
     return best;
   }
 
-  /// Shallow capture-only search at leaf nodes to avoid horizon blunders.
+  /// Extends tactical positions with captures, promotions and check evasions.
   int _quiescence(
     ChessEngine engine,
     int alpha,
     int beta,
-    PieceColor sideToMove,
     int maxQDepth,
+    List<ChessMove> legalMoves,
   ) {
-    final standPat = _evaluateFor(engine, sideToMove);
-    if (standPat >= beta) return beta;
-    if (alpha < standPat) alpha = standPat;
-    if (maxQDepth <= 0) return alpha;
+    final inCheck = engine.isInCheck(engine.turn);
+    if (legalMoves.isEmpty) return inCheck ? -_mateScore : 0;
+    if (engine.halfMoveClock >= 100) return 0;
 
-    final captureMoves = engine
-        .allLegalMoves(sideToMove)
-        .where((m) => m.capturedPiece != null || m.promotion != null)
-        .toList();
-    if (captureMoves.isEmpty) return alpha;
+    final evaluation = _evaluateFor(engine, engine.turn);
+    if (maxQDepth <= 0) return evaluation;
+    if (!inCheck) {
+      // A player in check has to make a legal reply.
+      if (evaluation >= beta) return beta;
+      if (alpha < evaluation) alpha = evaluation;
+    }
 
-    final ordered = _orderMoves(engine, captureMoves);
+    final replies = inCheck
+        ? legalMoves
+        : legalMoves
+              .where(
+                (move) => move.capturedPiece != null || move.promotion != null,
+              )
+              .toList();
+    final ordered = _orderMoves(engine, replies);
     for (final move in ordered) {
       final sim = engine.clone()..applyMoveFast(move);
-      final score = -_quiescence(sim, -beta, -alpha, sim.turn, maxQDepth - 1);
+      final score = -_quiescence(
+        sim,
+        -beta,
+        -alpha,
+        maxQDepth - 1,
+        sim.allLegalMoves(),
+      );
       if (score >= beta) return beta;
       if (score > alpha) alpha = score;
     }
@@ -207,7 +220,9 @@ class ChessBot {
 
   List<ChessMove> _orderMoves(ChessEngine engine, List<ChessMove> moves) {
     final copy = List<ChessMove>.from(moves);
-    copy.sort((a, b) => _movePriority(engine, b).compareTo(_movePriority(engine, a)));
+    copy.sort(
+      (a, b) => _movePriority(engine, b).compareTo(_movePriority(engine, a)),
+    );
     return copy;
   }
 
@@ -216,7 +231,8 @@ class ChessBot {
     final attacker = engine.pieceAt(move.from);
     if (move.capturedPiece != null) {
       // MVV-LVA: prefer capturing valuable pieces with cheap attackers.
-      score += 10 * move.capturedPiece!.type.value - (attacker?.type.value ?? 0);
+      score +=
+          10 * move.capturedPiece!.type.value - (attacker?.type.value ?? 0);
     }
     if (move.promotion != null) {
       score += move.promotion!.value;
@@ -333,4 +349,3 @@ class ChessBot {
     [20, 30, 10, 0, 0, 10, 30, 20],
   ];
 }
-

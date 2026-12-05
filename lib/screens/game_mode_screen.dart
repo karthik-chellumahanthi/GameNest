@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'game_help_screen.dart';
 import '../models/game_model.dart';
 import '../services/game_manager.dart';
 import '../core/utils/constants.dart';
@@ -27,6 +28,7 @@ class _GameModeScreenState extends State<GameModeScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.game.title),
+        actions: [GameHelpButton(widget.game.id)],
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
           onPressed: () => Navigator.pop(context),

@@ -14,7 +14,7 @@ const beatEchoSpec = GameSpec(
   BeatEcho.new,
 );
 
-class BeatEcho extends Session {
+class BeatEcho extends Session with RewardedContinue {
   BeatEcho(super.options, super.prefs) : super(id: 'beat_echo') {
     sequence.add(random.nextInt(4));
   }
@@ -28,6 +28,19 @@ class BeatEcho extends Session {
   int get columns => 2;
   @override
   bool get continuous => playing || flash > 0;
+  @override
+  String get continueDescription => 'See the same sequence again and retry this round.';
+
+  @override
+  void restoreForContinue() {
+    input = 0;
+    shown = lit = -1;
+    flash = clickDelay = 0;
+    remainingClicks = 0;
+    playing = true;
+    wait = .75;
+  }
+
   void pulse(int i) {
     lit = i;
     flash = min(.3, .7 * interval);
@@ -39,6 +52,8 @@ class BeatEcho extends Session {
   }
 
   double get interval => max(.33, .72 - score * .025);
+  @override
+  bool get needsTick => continuous || remainingClicks > 0;
   @override
   void tick(double dt) {
     flash = max(0, flash - dt);

@@ -14,17 +14,34 @@ const shadowCourierSpec = GameSpec(
   ShadowCourier.new,
 );
 
-class ShadowCourier extends LevelSession {
+class ShadowCourier extends LevelSession with RewardedContinue {
   ShadowCourier(super.options, super.prefs) : super(id: 'shadow_courier') {
     reset();
   }
   @override
   int get columns => 4 + level ~/ 5;
+  int? _lastSafeSquare;
+
+  @override
+  bool get eligibleForContinue => !levelComplete && _lastSafeSquare != null;
+
+  @override
+  String get continueDescription => 'Take back the step that alerted the sentry.';
+
+  @override
+  void restoreForContinue() {
+    player = _lastSafeSquare!;
+    moves--; // Patrol positions also depend on the move count.
+    _lastSafeSquare = null;
+  }
+
   late int player, exit;
   late Set<int> walls;
   late List<List<int>> patrols;
   @override
   void reset() {
+    resetContinue();
+    _lastSafeSquare = null;
     final data = levels[level];
     player = data[0] as int;
     exit = data[1] as int;
@@ -40,6 +57,7 @@ class ShadowCourier extends LevelSession {
   void walk(int to) {
     if (finished || distance(player, to) != 1 || walls.contains(to)) return;
     final caught = danger(to);
+    if (caught) _lastSafeSquare = player;
     player = to;
     moves++;
     if (caught) {

@@ -45,8 +45,12 @@ abstract class Session {
   int get rows => columns;
   double get aspect => columns / rows;
   bool get zoom => false;
+  bool get canOfferHint => true;
   bool get continuous => false;
+  bool get screenSwipe => false;
+  bool get needsTick => continuous;
   bool get finished => result.isNotEmpty;
+  String get roundResult => result;
   String get recordKey => '${id}_${options.values.join('_')}';
   int get best => prefs.getInt(recordKey) ?? 0;
   void record(int value, {bool lowest = false}) {
@@ -131,6 +135,44 @@ abstract class Session {
   }
 }
 
+/// Optional recovery offered once during the current run or level attempt.
+mixin RewardedContinue on Session {
+  bool _usedContinue = false;
+  String get continueDescription;
+  bool get eligibleForContinue => true;
+  bool get canContinueAfterGameOver =>
+      finished && !_usedContinue && eligibleForContinue;
+
+  void continueAfterGameOver() {
+    if (!canContinueAfterGameOver) return;
+    _usedContinue = true;
+    restoreForContinue();
+    result = '';
+  }
+
+  @protected
+  void restoreForContinue();
+
+  @protected
+  void resetContinue() => _usedContinue = false;
+}
+
+/// Earliest human decision within the last two complete turns of each side.
+int humanRewindIndex<T>(List<T> history, int Function(T) playerOf) {
+  int human = 0, computer = 0, target = -1;
+  for (int i = history.length - 1; i >= 0; i--) {
+    switch (playerOf(history[i])) {
+      case 1:
+        target = i;
+        if (++human == 2) return target;
+      case 2:
+        if (++computer > 2) return target;
+      // Zero denotes an intermediate jump in a Checkers capture chain.
+    }
+  }
+  return target;
+}
+
 class GameSpec {
   const GameSpec(
     this.id,
@@ -139,13 +181,14 @@ class GameSpec {
     this.description,
     this.settings,
     this.start, {
-    this.names = false,
+    this.iconAsset,
     this.custom = false,
     this.picture = false,
   });
   final String id, title, emoji, description;
+  final String? iconAsset;
   final Map<String, List<String>> settings;
   final StartGame start;
-  final bool names, custom, picture;
+  final bool custom, picture;
   bool get multiplayer => settings['Mode']!.contains('Two players');
 }

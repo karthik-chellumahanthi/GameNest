@@ -49,6 +49,29 @@ void main() {
     game.update(.05);
     await tester.pump();
     expect(find.text('Crate full'), findsOneWidget);
+    final safe = game.model.fruits.where((f) => !f.aboveDangerLine).toList();
+    final pending = (game.model.current, game.model.next);
+    final reward = find.text('Watch ad to continue');
+    await tester.tap(reward);
+    await tester.pump();
+    final rescued = tester.widget<GameWidget<OrchardBoard>>(widget).game!;
+    expect(rescued.model.score, 20);
+    expect(rescued.model.fruits, safe);
+    expect((rescued.model.current, rescued.model.next), pending);
+    expect(rescued.model.warning, 0);
+    final positions = [for (final f in safe) f.body.position.clone()];
+    rescued.update(.1);
+    expect([for (final f in safe) f.body.position], positions);
+    await tester.tap(widget);
+    await tester.pump();
+    expect(rescued.model.fruits.length, safe.length + 1);
+    rescued.model.spawn(4, 6, 1.9)
+      ..entered = true
+      ..danger = 2;
+    rescued.update(.05);
+    await tester.pump();
+    expect(find.text('Crate full'), findsOneWidget);
+    expect(reward, findsNothing);
     await tester.tap(find.text('Play Again'));
     await tester.pump();
     expect(
