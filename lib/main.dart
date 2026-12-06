@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'core/theme/app_theme.dart';
+import 'services/ad_service.dart';
 import 'screens/home_screen.dart';
 import 'games/memory/screens/memory_game_screen.dart';
 import 'games/chess/chess_game_screen.dart';
@@ -15,6 +18,8 @@ import 'games/arcade/catalog.dart';
 import 'games/arcade/game_screen.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  unawaited(AdService.instance.ensureInitialized());
   runApp(const GameNestApp());
 }
 

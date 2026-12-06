@@ -1,3 +1,4 @@
+import 'package:game_nest/core/widgets/gameplay_banner_space.dart';
 import 'package:flutter/material.dart';
 import 'package:game_nest/core/utils/dialog_helper.dart';
 import '../../../screens/game_help_screen.dart';
@@ -137,6 +138,7 @@ class SudokuGameScreenGame extends StatelessWidget {
       onPause: controller.pause,
       onResume: controller.resume,
       child: Scaffold(
+        bottomNavigationBar: const GameplayBannerSpace(),
         appBar: AppBar(
           title: Text(
             'Level ${context.watch<SudokuController>().getCurrentLevel()}',

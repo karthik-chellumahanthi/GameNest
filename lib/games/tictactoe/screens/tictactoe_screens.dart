@@ -1,6 +1,8 @@
+import 'package:game_nest/core/widgets/gameplay_banner_space.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../controllers/tictactoe_controller.dart';
+import '../models/tictactoe_models.dart';
 import '../widgets/tictactoe_widgets.dart';
 import '../../../core/utils/dialog_helper.dart';
 import '../../../core/widgets/game_lifecycle.dart';
@@ -12,10 +14,14 @@ class TicTacToeGameScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.read<TicTacToeController>();
+    final roundEnded = context.select<TicTacToeController, bool>(
+      (controller) => controller.gameStatus != GameStatus.playing,
+    );
     return GameLifecycle(
       onPause: controller.delay.pause,
       onResume: controller.delay.resume,
       child: Scaffold(
+        bottomNavigationBar: const GameplayBannerSpace(),
         appBar: AppBar(
           title: const Text('TicTacToe'),
           centerTitle: true,
@@ -49,13 +55,28 @@ class TicTacToeGameScreen extends StatelessWidget {
                 child: GameStatusDisplay(),
               ),
               // Game board
-              const Expanded(
+              Expanded(
                 child: Align(
                   alignment: Alignment.topCenter,
-                  child: TicTacToeBoardWidget(),
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      const TicTacToeBoardWidget(),
+                      if (roundEnded)
+                        Card(
+                          elevation: 6,
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: FilledButton(
+                              onPressed: controller.restartGame,
+                              child: const Text('Play again'),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(height: 64),
             ],
           ),
         ),

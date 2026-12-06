@@ -1,3 +1,4 @@
+import 'package:game_nest/core/widgets/gameplay_banner_space.dart';
 import 'package:flutter/material.dart';
 import 'package:game_nest/core/utils/dialog_helper.dart';
 import 'package:flutter/services.dart';
@@ -177,7 +178,7 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
     if (!wasPaused && !game.gameState.isGameOver) {
       game.pauseGame();
     }
-    final shouldExit = await showDialog<bool>(
+    final shouldExit = await showGameplayDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Exit Game?'),
@@ -223,19 +224,15 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
 
   @override
   Widget build(BuildContext context) {
-    final screenSize = MediaQuery.of(context).size;
-
-    if (game.gameState.isGameOver) {
-      return _buildGameOverScreen();
-    }
-
+    final gameOver = game.gameState.isGameOver;
     return PopScope(
-      canPop: false,
+      canPop: gameOver,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
         _confirmExit();
       },
       child: Scaffold(
+        bottomNavigationBar: const GameplayBannerSpace(),
         body: Container(
           decoration: const BoxDecoration(
             gradient: LinearGradient(
@@ -248,63 +245,57 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
             child: Column(
               children: [
                 // HUD
-                _buildHUD(screenSize),
+                _buildHUD(),
                 // Game area
                 Expanded(
-                  child: GestureDetector(
-                    onTapDown: game.gameState.isPaused ? null : (_) {},
-                    child: Stack(
-                      children: [
-                        // Game field
-                        Container(
-                          color: Colors.transparent,
-                          child: _buildGameField(screenSize),
-                        ),
-                        // Pause overlay
-                        if (game.gameState.isPaused)
-                          Container(
-                            color: Colors.black54,
-                            child: Center(
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  const Text(
-                                    'PAUSED',
-                                    style: TextStyle(
-                                      fontSize: 48,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 32),
-                                  ElevatedButton(
-                                    onPressed: () {
-                                      game.pauseGame();
-                                      setState(() {});
-                                    },
-                                    child: const Text('Resume'),
-                                  ),
-                                ],
-                              ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      game.screenWidth = constraints.maxWidth;
+                      game.screenHeight = constraints.maxHeight;
+                      return GestureDetector(
+                        onTapDown: game.gameState.isPaused ? null : (_) {},
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            // Game field
+                            Container(
+                              color: Colors.transparent,
+                              child: _buildGameField(),
                             ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-                // Pause button and controls
-                Container(
-                  color: Colors.black26,
-                  padding: const EdgeInsets.all(16),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      ElevatedButton.icon(
-                        onPressed: _confirmExit,
-                        icon: const Icon(Icons.home),
-                        label: const Text('Home'),
-                      ),
-                    ],
+                            // Pause overlay
+                            if (gameOver)
+                              _buildGameOverScreen()
+                            else if (game.gameState.isPaused)
+                              Container(
+                                color: Colors.black54,
+                                child: Center(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      const Text(
+                                        'PAUSED',
+                                        style: TextStyle(
+                                          fontSize: 48,
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 32),
+                                      ElevatedButton(
+                                        onPressed: () {
+                                          game.pauseGame();
+                                          setState(() {});
+                                        },
+                                        child: const Text('Resume'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                 ),
               ],
@@ -315,7 +306,7 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
     );
   }
 
-  Widget _buildHUD(Size screenSize) {
+  Widget _buildHUD() {
     return Container(
       color: Colors.black38,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -328,10 +319,7 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
                 onPressed: _confirmExit,
                 icon: const Icon(Icons.arrow_back, color: Colors.white),
                 tooltip: 'Back',
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
               ),
-              const SizedBox(width: 6),
               // Score
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -419,7 +407,7 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
     );
   }
 
-  Widget _buildGameField(Size screenSize) {
+  Widget _buildGameField() {
     return Stack(
       children: [
         // Hearts display (top right)
@@ -492,7 +480,7 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
                       }
                       _tapEmoji(emoji);
                     },
-                    screenHeight: screenSize.height - 200,
+                    screenHeight: game.screenHeight,
                   );
                 }).toList(),
               ),
@@ -504,87 +492,90 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
   }
 
   Widget _buildGameOverScreen() {
-    return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFF2D1B4E), Color(0xFF0A0015)],
-          ),
-        ),
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Text(
-                  'GAME OVER',
-                  style: TextStyle(
-                    fontSize: 56,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.red,
-                  ),
-                ),
-                const SizedBox(height: 32),
-                Text(
-                  'FINAL SCORE',
-                  style: TextStyle(fontSize: 20, color: Colors.white70),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '${game.gameState.score}',
-                  style: const TextStyle(
-                    fontSize: 48,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.amber,
-                  ),
-                ),
-                if (_beatHighScoreThisRound)
-                  Column(
-                    children: [
-                      const SizedBox(height: 24),
-                      const Text(
-                        '🎉 NEW HIGH SCORE! 🎉',
-                        style: TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.amber,
-                        ),
+    return ColoredBox(
+      color: Colors.black54,
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: Card(
+              color: Theme.of(context).colorScheme.surface,
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Game over',
+                      style: TextStyle(
+                        fontSize: 32,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.deepPurple,
                       ),
-                    ],
-                  ),
-                const SizedBox(height: 24),
-                if (game.canContinueAfterGameOver) ...[
-                  const Text(
-                    'Restore one life and resume on a clear field.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white),
-                  ),
-                  ContinueRewardButtons(onReward: () { game.continueAfterGameOver(); }),
-                  const SizedBox(height: 12),
-                ],
-                ElevatedButton.icon(
-                  onPressed: _startGame,
-                  icon: const Icon(Icons.replay),
-                  label: const Text('Play Again'),
-                  style: ElevatedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 32,
-                      vertical: 16,
                     ),
-                    backgroundColor: Colors.amber,
-                    foregroundColor: Colors.black,
-                  ),
+                    const SizedBox(height: 32),
+                    Text(
+                      'FINAL SCORE',
+                      style: TextStyle(fontSize: 20, color: Colors.black87),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '${game.gameState.score}',
+                      style: const TextStyle(
+                        fontSize: 48,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.deepPurple,
+                      ),
+                    ),
+                    if (_beatHighScoreThisRound)
+                      Column(
+                        children: [
+                          const SizedBox(height: 24),
+                          const Text(
+                            '🎉 NEW HIGH SCORE! 🎉',
+                            style: TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.deepPurple,
+                            ),
+                          ),
+                        ],
+                      ),
+                    const SizedBox(height: 24),
+                    if (game.canContinueAfterGameOver) ...[
+                      const Text(
+                        'Restore one life and resume on a clear field.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.black87),
+                      ),
+                      ContinueRewardButtons(
+                        adStyle: FilledButton.styleFrom(
+                          backgroundColor: Colors.blue.shade800,
+                          foregroundColor: Colors.white,
+                        ),
+                        onReward: () {
+                          game.continueAfterGameOver();
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    ElevatedButton.icon(
+                      onPressed: _startGame,
+                      icon: const Icon(Icons.replay),
+                      label: const Text('Play Again'),
+                      style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 32,
+                          vertical: 16,
+                        ),
+                        backgroundColor: Colors.deepPurple,
+                        foregroundColor: Colors.white,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 16),
-                ElevatedButton.icon(
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.home),
-                  label: const Text('Back to Home'),
-                ),
-              ],
+              ),
             ),
           ),
         ),

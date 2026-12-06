@@ -9,14 +9,19 @@ class CoinWallet {
   final _balance = ValueNotifier<int>(0);
   ValueListenable<int> get balance => _balance;
 
+  bool _loaded = false;
   Future<void>? _loading;
   Future<void> _pending = Future.value();
 
-  Future<void> load() => _loading ??= _read();
+  Future<void> load() async {
+    if (_loaded) return;
+    await (_loading ??= _read().whenComplete(() => _loading = null));
+  }
 
   Future<void> _read() async {
     final prefs = await SharedPreferences.getInstance();
     _balance.value = prefs.getInt(_key) ?? 0;
+    _loaded = true;
   }
 
   Future<void> credit(int amount) {

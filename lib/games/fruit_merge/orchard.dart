@@ -39,16 +39,91 @@ class Orchard {
   int serial = 0, score = 0, combo = 0, largest = 0;
   double cooldown = 0, chain = 0, warning = 0;
   static const double dangerLine = 2;
+  static const double floor = 12;
+  static const double continueClearance = (floor - dangerLine) * .2;
   bool over = false;
   bool _usedContinue = false;
   bool get canContinueAfterGameOver => over && !_usedContinue;
 
+  Map<String, Object> snapshot() => {
+    'current': current,
+    'next': next,
+    'score': score,
+    'combo': combo,
+    'largest': largest,
+    'chain': chain,
+    'cooldown': cooldown,
+    'over': over,
+    'usedContinue': _usedContinue,
+    'fruits': [
+      for (final fruit in fruits)
+        [
+          fruit.tier,
+          fruit.body.position.x,
+          fruit.body.position.y,
+          fruit.body.angle,
+          fruit.body.linearVelocity.x,
+          fruit.body.linearVelocity.y,
+          fruit.body.angularVelocity,
+          fruit.entered,
+          fruit.danger,
+        ],
+    ],
+  };
+
+  factory Orchard.restore(Map<String, dynamic> snapshot) {
+    final orchard = Orchard()
+      ..current = snapshot['current'] as int
+      ..next = snapshot['next'] as int
+      ..score = snapshot['score'] as int
+      ..combo = snapshot['combo'] as int
+      ..largest = snapshot['largest'] as int
+      ..chain = (snapshot['chain'] as num).toDouble()
+      ..cooldown = (snapshot['cooldown'] as num).toDouble()
+      ..over = snapshot['over'] as bool
+      .._usedContinue = snapshot['usedContinue'] as bool;
+    for (final fruit in snapshot['fruits'] as List) {
+      double number(int index) => (fruit[index] as num).toDouble();
+      final restored = orchard.spawn(fruit[0] as int, number(1), number(2))
+        ..entered = fruit[7] as bool
+        ..danger = number(8);
+      restored.body
+        ..setTransform(restored.body.position.clone(), number(3))
+        ..linearVelocity = Vector2(number(4), number(5))
+        ..angularVelocity = number(6);
+      orchard.warning = max(orchard.warning, restored.danger);
+    }
+    return orchard;
+  }
+
+  bool get canSweep => !over && fruits.any((fruit) => fruit.tier < 3);
+
+  void sweep() {
+    if (canSweep) _removeFruits((fruit) => fruit.tier < 3);
+  }
+
+  void _removeFruits(bool Function(Fruit) shouldRemove) {
+    for (final fruit in fruits.where(shouldRemove).toList()) {
+      fruits.remove(fruit);
+      world.destroyBody(fruit.body);
+    }
+    warning = 0;
+    for (final fruit in fruits) {
+      warning = max(warning, fruit.danger);
+    }
+  }
+
   void continueAfterGameOver() {
     if (!canContinueAfterGameOver) return;
     _usedContinue = true;
-    for (final fruit in fruits.where((f) => f.aboveDangerLine).toList()) {
-      fruits.remove(fruit);
-      world.destroyBody(fruit.body);
+    _removeFruits(
+      (fruit) =>
+          fruit.tier < 3 ||
+          fruit.body.position.y - radii[fruit.tier] <
+              dangerLine + continueClearance,
+    );
+    for (final fruit in fruits) {
+      fruit.danger = 0;
     }
     warning = 0;
     cooldown = 0;

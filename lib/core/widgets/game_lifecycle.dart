@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../services/ad_service.dart';
 import '../utils/dialog_helper.dart';
 
 /// Keeps the board mounted while Android is inactive. Only Resume restarts play.
@@ -29,7 +30,10 @@ class _GameLifecycleState extends State<GameLifecycle>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _pause();
+    if (state != AppLifecycleState.resumed &&
+        !AdService.instance.isShowingFullScreenAd) {
+      _pause();
+    }
   }
 
   void _pause() {

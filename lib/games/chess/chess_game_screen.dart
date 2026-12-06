@@ -1,3 +1,4 @@
+import 'package:game_nest/core/widgets/gameplay_banner_space.dart';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -137,7 +138,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
 
   Future<void> _choosePromotionAndMove(List<ChessMove> promoMoves) async {
     final color = _engine.turn;
-    final chosen = await showDialog<ChessMove>(
+    final chosen = await showGameplayDialog<ChessMove>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
@@ -335,7 +336,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
       return;
     }
     _dialogOpen = true;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showGameplayDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Restart Game?'),
@@ -361,7 +362,6 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
   }
 
   Future<void> _watchAdToContinue() async {
- 
     if (!_canContinueAfterGameOver) return;
     // Apply the rewind from the rewarded ad callback once ads are connected.
     setState(() {
@@ -390,18 +390,20 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
           !_engine.status.isGameOver) {
         return;
       }
-      await showDialog<void>(
+      await showGameplayDialog<void>(
+      barrierDismissible: false,
         context: context,
-        barrierDismissible: false,
         builder: (dialogContext) => AlertDialog(
           title: Text(title),
           content: Text(message),
           actions: [
             if (_canContinueAfterGameOver)
-              ContinueRewardButtons(onReward: () {
+              ContinueRewardButtons(
+                onReward: () {
                   Navigator.of(dialogContext).pop();
                   _watchAdToContinue();
-                }),
+                },
+              ),
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(),
               child: const Text('Review Board'),
@@ -496,6 +498,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
       onPause: _delay.pause,
       onResume: _delay.resume,
       child: Scaffold(
+        bottomNavigationBar: const GameplayBannerSpace(),
         appBar: AppBar(
           title: Text(
             _isBotMode ? 'Chess • $_difficultyLabel' : 'Chess • 2P',
@@ -537,47 +540,50 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
               );
               final boardGap = (freeSpace * 0.06).clamp(8.0, 12.0);
 
-              return Column(
-                children: [
-                  const SizedBox(height: 10),
-                  if (_isBotMode)
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: boardSize),
-                      child: Wrap(
-                        alignment: WrapAlignment.center,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          _buildStatusChip(),
-                          if (!_engine.status.isGameOver) _buildHintButton(),
-                          if (_reviewingResult && _canContinueAfterGameOver)
-                            ContinueRewardButtons(onReward: _watchAdToContinue),
-                        ],
+              return SingleChildScrollView(
+                child: Column(
+                  children: [
+                    const SizedBox(height: 10),
+                    if (_isBotMode)
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: boardSize),
+                        child: Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            _buildStatusChip(),
+                            if (!_engine.status.isGameOver) _buildHintButton(),
+                            if (_reviewingResult && _canContinueAfterGameOver)
+                              ContinueRewardButtons(
+                                onReward: _watchAdToContinue,
+                              ),
+                          ],
+                        ),
+                      )
+                    else
+                      _buildStatusChip(),
+                    const SizedBox(height: 8),
+                    _buildPlayerBar(topColor, boardSize),
+                    SizedBox(height: boardGap),
+                    Center(
+                      child: ChessBoard(
+                        board: _engine.board,
+                        boardSize: boardSize,
+                        selectedSquare: _selectedSquare,
+                        legalMovesFromSelected: _legalMovesFromSelected,
+                        lastMove: _engine.lastMove,
+                        checkedKingPos: checkedKingPos,
+                        hintMove: _hintMove,
+                        flipped: _flipped,
+                        onSquareTap: _onSquareTap,
                       ),
-                    )
-                  else
-                    _buildStatusChip(),
-                  const SizedBox(height: 8),
-                  _buildPlayerBar(topColor, boardSize),
-                  SizedBox(height: boardGap),
-                  Center(
-                    child: ChessBoard(
-                      board: _engine.board,
-                      boardSize: boardSize,
-                      selectedSquare: _selectedSquare,
-                      legalMovesFromSelected: _legalMovesFromSelected,
-                      lastMove: _engine.lastMove,
-                      checkedKingPos: checkedKingPos,
-                      hintMove: _hintMove,
-                      flipped: _flipped,
-                      onSquareTap: _onSquareTap,
                     ),
-                  ),
-                  SizedBox(height: boardGap),
-                  _buildPlayerBar(bottomColor, boardSize),
-                  const Spacer(),
-                ],
+                    SizedBox(height: boardGap),
+                    _buildPlayerBar(bottomColor, boardSize),
+                  ],
+                ),
               );
             },
           ),

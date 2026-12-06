@@ -939,10 +939,14 @@ void main() {
       await tester.pump();
       final resume = find.widgetWithText(FilledButton, 'Resume');
       final appBarBottom = tester.getBottomLeft(find.byType(AppBar)).dy;
-      final screenBottom = tester.view.physicalSize.height;
+      final bannerSpace = tester.widget<Scaffold>(find.byType(Scaffold))
+          .bottomNavigationBar!;
+      final bannerRect = tester.getRect(find.byWidget(bannerSpace));
+      expect(bannerRect.height, 116);
+      expect(bannerRect.bottom, tester.view.physicalSize.height);
       expect(
         tester.getCenter(resume).dy,
-        closeTo((appBarBottom + screenBottom) / 2, 1),
+        closeTo((appBarBottom + bannerRect.top) / 2, 1),
       );
       await tester.pumpWidget(const SizedBox());
     });

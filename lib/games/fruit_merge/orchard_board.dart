@@ -181,7 +181,7 @@ class OrchardBoard extends FlameGame {
       }
       final label = TextPainter(
         text: TextSpan(
-          text: '+$points Ãƒâ€”$combo',
+          text: combo > 1 ? '+$points (Combo x$combo)' : '+$points',
           style: const TextStyle(
             color: Color(0xff493326),
             fontSize: 16,

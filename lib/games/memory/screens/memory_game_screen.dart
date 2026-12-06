@@ -1,3 +1,4 @@
+import 'package:game_nest/core/widgets/gameplay_banner_space.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../models/game_model.dart';
@@ -101,6 +102,7 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
       onPause: controller.delay.pause,
       onResume: controller.delay.resume,
       child: Scaffold(
+        bottomNavigationBar: const GameplayBannerSpace(),
         appBar: AppBar(
           title: const Text('Memory Game'),
           leading: const BackButton(),
@@ -124,7 +126,6 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
                 _buildTurnIndicator(context),
                 // Game grid
                 Expanded(child: _buildGameGrid(context)),
-                const SizedBox(height: 64),
               ],
             ),
           ),
@@ -246,9 +247,9 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
 
   /// Show game over dialog with results
   void _showGameOverDialog(BuildContext context, MemoryController controller) {
-    showDialog(
-      context: context,
+    showGameplayDialog<void>(
       barrierDismissible: false,
+      context: context,
       builder: (context) => AlertDialog(
         title: const Text('Game Over!'),
         content: Column(

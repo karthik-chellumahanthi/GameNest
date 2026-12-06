@@ -205,7 +205,10 @@ class Bricks extends Session {
       ? 'No balls left'
       : balls.isEmpty
       ? 'Tap to launch'
-      : '↔ Wide   •   ✣ Multiball   •   ◷ Slow   •   ♥ Life   •   ▰ Shield';
+      : powerUpGuide;
+
+  static const powerUpGuide =
+      '↔ Wide   •   ✣ Multiball   •   ◷ Slow   •   ♥ Life   •   ▰ Shield';
   @override
   void draw(Canvas c, Size s) {
     c.save();

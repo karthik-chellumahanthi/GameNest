@@ -7,7 +7,7 @@ import 'package:game_nest/games/fruit_merge/orchard_board.dart';
 
 void main() {
   testWidgets('home, drops, pause, exit, overflow and replay', (tester) async {
-    SharedPreferences.setMockInitialValues({'fruit_merge_best': 11});
+    SharedPreferences.setMockInitialValues({'fruit_merge_best': 11, 'gamenest_coin_balance': 5});
     await tester.pumpWidget(const GameNestApp());
     final card = find.text('Fruit Merge');
     await tester.drag(find.byType(GridView), const Offset(0, -360));
@@ -49,22 +49,23 @@ void main() {
     game.update(.05);
     await tester.pump();
     expect(find.text('Crate full'), findsOneWidget);
-    final safe = game.model.fruits.where((f) => !f.aboveDangerLine).toList();
+    final retained = game.model.spawn(5, 2, 10)..entered = true;
     final pending = (game.model.current, game.model.next);
     final reward = find.text('Watch ad to continue');
-    await tester.tap(reward);
+    await tester.ensureVisible(find.text('Spend 5 coins ('));
+    await tester.tap(find.text('Spend 5 coins ('));
     await tester.pump();
     final rescued = tester.widget<GameWidget<OrchardBoard>>(widget).game!;
     expect(rescued.model.score, 20);
-    expect(rescued.model.fruits, safe);
+    expect(rescued.model.fruits, [retained]);
     expect((rescued.model.current, rescued.model.next), pending);
     expect(rescued.model.warning, 0);
-    final positions = [for (final f in safe) f.body.position.clone()];
+    final positions = [retained.body.position.clone()];
     rescued.update(.1);
-    expect([for (final f in safe) f.body.position], positions);
+    expect([retained.body.position], positions);
     await tester.tap(widget);
     await tester.pump();
-    expect(rescued.model.fruits.length, safe.length + 1);
+    expect(rescued.model.fruits.length, 2);
     rescued.model.spawn(4, 6, 1.9)
       ..entered = true
       ..danger = 2;
@@ -72,6 +73,7 @@ void main() {
     await tester.pump();
     expect(find.text('Crate full'), findsOneWidget);
     expect(reward, findsNothing);
+    await tester.ensureVisible(find.text('Play Again'));
     await tester.tap(find.text('Play Again'));
     await tester.pump();
     expect(

@@ -1,3 +1,4 @@
+import 'package:game_nest/core/widgets/gameplay_banner_space.dart';
 // ludo_game_screen.dart
 //
 // Top-level game screen. Owns the LudoController, drives the bot's
@@ -58,7 +59,9 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
       teams: widget.teams,
       random: widget.random,
     )..addListener(_onControllerChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _handleTurn(); });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _handleTurn();
+    });
   }
 
   void _restartGame() {
@@ -100,7 +103,10 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
   }
 
   Future<void> _offerRelease() async {
-    if (!mounted || _busy || _delay.paused || _confirmationDialogOpen ||
+    if (!mounted ||
+        _busy ||
+        _delay.paused ||
+        _confirmationDialogOpen ||
         ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
@@ -109,12 +115,15 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
     final gen = _gameGeneration;
     _confirmationDialogOpen = true;
     final coins = count == 1 ? 'one coin' : 'two coins';
-    final accept = await DialogHelper.showRewardPrompt(context,
+    final accept = await DialogHelper.showRewardPrompt(
+      context,
       title: 'Release $coins?',
-      message: 'Watch an ad to place $coins on your start square, then roll as usual.',
+      message:
+          'Watch an ad to place $coins on your start square, then roll as usual.',
     );
     _confirmationDialogOpen = false;
-    if (mounted && gen == _gameGeneration) controller.answerReleaseOffer(accept);
+    if (mounted && gen == _gameGeneration)
+      controller.answerReleaseOffer(accept);
   }
 
   Future<void> _maybeTakeBotTurn() async {
@@ -162,14 +171,12 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
 
     final gen = _gameGeneration;
     _busy = true;
-    final rollerName = controller.currentPlayer.displayName;
     final value = controller.rollDice(autoAdvanceOnNoMove: false);
     await diceCtrl.spinTo(value);
     if (!mounted || gen != _gameGeneration) return;
     if (_delay.paused && !await _delay.wait(Duration.zero)) return;
 
     if (controller.validMoveCoinIds.isEmpty) {
-      _showSnack('No valid move for $rollerName');
       if (!await _delay.wait(const Duration(milliseconds: 650))) return;
       if (!mounted || gen != _gameGeneration) return;
       _busy = false;
@@ -188,14 +195,6 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
     controller.playCoin(coin.id);
   }
 
-  void _showSnack(String msg) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(content: Text(msg), duration: const Duration(seconds: 1)),
-      );
-  }
-
   void _showWinDialog() {
     if (!mounted || controller.winnersOrder.isEmpty) return;
     final winnerLabel = widget.teamMode
@@ -205,9 +204,9 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
         : controller.players
               .firstWhere((p) => p.id == controller.winnersOrder.first)
               .displayName;
-    showDialog(
-      context: context,
+    showGameplayDialog<void>(
       barrierDismissible: false,
+      context: context,
       builder: (_) => AlertDialog(
         title: const Text('🎉 Game Over'),
         content: Text('$winnerLabel wins the game!'),
@@ -235,7 +234,7 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
   }) async {
     if (_confirmationDialogOpen || !mounted) return false;
     _confirmationDialogOpen = true;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showGameplayDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(title),
@@ -278,8 +277,12 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
 
     return GameLifecycle(
       onPause: _delay.pause,
-      onResume: () { _delay.resume(); _handleTurn(); },
+      onResume: () {
+        _delay.resume();
+        _handleTurn();
+      },
       child: Scaffold(
+        bottomNavigationBar: const GameplayBannerSpace(),
         appBar: AppBar(
           title: const Text('Ludo'),
           actions: [
@@ -294,7 +297,7 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final maxBoardW = constraints.maxWidth - 16;
-              final maxBoardH = constraints.maxHeight - 170;
+              final maxBoardH = constraints.maxHeight - 200;
               final boardSize = (maxBoardW < maxBoardH ? maxBoardW : maxBoardH)
                   .clamp(240.0, 900.0)
                   .toDouble();
@@ -305,22 +308,37 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
               final turnGap = (freeSpace * 0.06).clamp(8.0, 14.0);
               final diceGap = (freeSpace * 0.10).clamp(10.0, 22.0);
 
-              return Column(
-                children: [
-                  const Spacer(flex: 3),
-                  _buildTurnIndicator(current, color),
-                  SizedBox(height: turnGap),
-                  Center(
-                    child: LudoBoard(
-                      controller: controller,
-                      boardSize: boardSize,
-                      onCoinTap: _onCoinTap,
+              return SingleChildScrollView(
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Visibility(
+                        visible:
+                            controller.diceRolledThisTurn &&
+                            controller.validMoveCoinIds.isEmpty,
+                        maintainSize: true,
+                        maintainAnimation: true,
+                        maintainState: true,
+                        child: Text(
+                          'No valid moves — passing turn',
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ),
                     ),
-                  ),
-                  SizedBox(height: diceGap),
-                  _buildDiceArea(current, color),
-                  const Spacer(flex: 2),
-                ],
+                    _buildTurnIndicator(current, color),
+                    SizedBox(height: turnGap),
+                    Center(
+                      child: LudoBoard(
+                        controller: controller,
+                        boardSize: boardSize,
+                        onCoinTap: _onCoinTap,
+                      ),
+                    ),
+                    SizedBox(height: diceGap),
+                    _buildDiceArea(current, color),
+                  ],
+                ),
               );
             },
           ),
@@ -378,9 +396,7 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
         ),
         const SizedBox(height: 6),
         Text(
-          controller.diceRolledThisTurn && controller.validMoveCoinIds.isEmpty
-              ? 'No valid moves — passing turn'
-              : controller.isCurrentPlayerBot
+          controller.isCurrentPlayerBot
               ? 'Bot is thinking…'
               : controller.diceRolledThisTurn
               ? 'Tap a highlighted coin to move'

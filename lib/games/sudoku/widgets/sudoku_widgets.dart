@@ -1,3 +1,4 @@
+import 'package:game_nest/core/widgets/gameplay_banner_space.dart';
 import 'package:flutter/material.dart';
 import '../../../core/utils/dialog_helper.dart';
 import 'package:provider/provider.dart';
@@ -268,7 +269,7 @@ class SudokuNumberPad extends StatelessWidget {
     BuildContext context,
     SudokuController controller,
   ) {
-    showDialog(
+    showGameplayDialog<void>(
       context: context,
       builder: (BuildContext context) {
         return AlertDialog(

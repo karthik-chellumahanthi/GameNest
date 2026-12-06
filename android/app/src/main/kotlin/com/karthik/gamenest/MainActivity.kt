@@ -1,4 +1,4 @@
-package com.example.game_nest
+package com.karthik.gamenest
 
 import io.flutter.embedding.android.FlutterActivity
 

@@ -3,6 +3,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:game_nest/games/fruit_merge/orchard.dart';
 
 void main() {
+  test('round snapshot restores the pile, score and queued fruit', () {
+    final orchard = Orchard()
+      ..score = 120
+      ..current = 2
+      ..next = 3;
+    final fruit = orchard.spawn(4, 2, 6)..entered = true;
+    fruit.body.linearVelocity.y = 2;
+
+    final restored = Orchard.restore(orchard.snapshot());
+
+    expect(restored.snapshot(), orchard.snapshot());
+  });
   test('seeded drops, cooldown and aim bounds', () {
     final a = Orchard(Random(4)), b = Orchard(Random(4));
     expect(

@@ -1,0 +1,86 @@
+import 'package:flutter/material.dart';
+
+import '../../services/ad_service.dart';
+
+const _bannerSlotHeight = gameplayBannerSlotHeight;
+const _bannerGap = 8.0;
+
+/// Wraps a dialog widget in a backdrop masked above the gameplay banner area.
+Widget buildGameplayDialogBackdrop({
+  required BuildContext dialogContext,
+  required Widget child,
+  bool barrierDismissible = true,
+}) {
+  return Padding(
+    padding: EdgeInsets.only(
+      bottom:
+          _bannerSlotHeight +
+          _bannerGap +
+          MediaQuery.paddingOf(dialogContext).bottom,
+    ),
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: barrierDismissible
+              ? () => Navigator.of(dialogContext).maybePop()
+              : null,
+          child: const ColoredBox(color: Colors.black54),
+        ),
+        child,
+      ],
+    ),
+  );
+}
+
+/// Shows a gameplay dialog without covering or dimming the gameplay banner.
+Future<T?> showGameplayDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool barrierDismissible = true,
+  bool preserveBanner = true,
+}) {
+  return showDialog<T>(
+    context: context,
+    barrierColor: preserveBanner ? Colors.transparent : null,
+    barrierDismissible: barrierDismissible,
+    builder: preserveBanner
+        ? (dialogContext) => buildGameplayDialogBackdrop(
+            dialogContext: dialogContext,
+            barrierDismissible: barrierDismissible,
+            child: Builder(builder: builder),
+          )
+        : builder,
+  );
+}
+
+/// Reserves the banner and its gap above the system navigation area.
+class GameplayBannerSpace extends StatelessWidget {
+  const GameplayBannerSpace({super.key, this.banner});
+
+  /// Pass a custom widget in tests, or leave null to show the AdMob banner.
+  final Widget? banner;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.only(top: _bannerGap),
+        child: SizedBox(
+          height: _bannerSlotHeight,
+          width: double.infinity,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerLow,
+              border: Border(top: BorderSide(color: colors.outlineVariant)),
+            ),
+            child: Center(child: banner ?? const GameplayBannerAd()),
+          ),
+        ),
+      ),
+    );
+  }
+}

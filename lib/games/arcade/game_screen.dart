@@ -1,3 +1,4 @@
+import 'package:game_nest/core/widgets/gameplay_banner_space.dart';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:ui' as ui;
@@ -7,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/utils/dialog_helper.dart';
+import '../../services/ad_service.dart';
 import 'session.dart';
 import 'level_session.dart';
 import '../sliding/sliding.dart';
@@ -140,7 +142,10 @@ class _ArcadeState extends State<ArcadeScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && game != null && !game!.finished) {
+    if (state != AppLifecycleState.resumed &&
+        !AdService.instance.isShowingFullScreenAd &&
+        game != null &&
+        !game!.finished) {
       game!.cancel();
       setState(() {
         paused = true;
@@ -183,6 +188,7 @@ class _ArcadeState extends State<ArcadeScreen>
     try {
       final accepted = await DialogHelper.showRewardPrompt(
         context,
+        preserveBanner: false,
         title: 'Choose a gallery picture',
         message: 'Watch an ad to choose a picture from your gallery.',
       );
@@ -458,11 +464,26 @@ class _ArcadeState extends State<ArcadeScreen>
                         color: colors.surfaceContainerHighest,
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: Text(
-                        detail,
-                        textAlign: TextAlign.center,
+                      child: DefaultTextStyle.merge(
                         style: textTheme.bodyMedium?.copyWith(
                           color: colors.onSurfaceVariant,
+                        ),
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            if (game is Bricks && detail != Bricks.powerUpGuide)
+                              const Visibility(
+                                visible: false,
+                                maintainState: true,
+                                maintainAnimation: true,
+                                maintainSize: true,
+                                child: Text(
+                                  Bricks.powerUpGuide,
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            Text(detail, textAlign: TextAlign.center),
+                          ],
                         ),
                       ),
                     ),
@@ -474,7 +495,7 @@ class _ArcadeState extends State<ArcadeScreen>
             child: Padding(
               padding: EdgeInsets.fromLTRB(
                 8, game is Bricks ? 8 : 32, 8,
-                const {'lamp_circuit', 'pipe_garden', 'jump_garden'}.contains(game.id) ? 50 : 0,
+                0,
               ),
               child: Stack(
                 fit: StackFit.expand,
@@ -784,6 +805,7 @@ class _ArcadeState extends State<ArcadeScreen>
         if (!didPop) exit();
       },
       child: Scaffold(
+        bottomNavigationBar: (g != null) ? const GameplayBannerSpace() : null,
         appBar: AppBar(
           title: Text(widget.spec.title),
           leading: BackButton(onPressed: exit),
