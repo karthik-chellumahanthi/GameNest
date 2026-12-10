@@ -128,9 +128,15 @@ class _DifficultyButton extends StatelessWidget {
 }
 
 /// Main Sudoku game screen
-class SudokuGameScreenGame extends StatelessWidget {
+class SudokuGameScreenGame extends StatefulWidget {
   const SudokuGameScreenGame({super.key});
 
+  @override
+  State<SudokuGameScreenGame> createState() => _SudokuGameState();
+}
+
+class _SudokuGameState extends State<SudokuGameScreenGame> {
+  bool viewingBoard = false;
   @override
   Widget build(BuildContext context) {
     final controller = context.read<SudokuController>();
@@ -164,10 +170,20 @@ class SudokuGameScreenGame extends StatelessWidget {
                       fit: BoxFit.scaleDown,
                       child: SizedBox(
                         width: width,
-                        child: sudokuController.levelComplete
-                            ? _LevelCompleteScreen(controller: sudokuController)
-                            : sudokuController.gameOver
-                            ? _GameOverScreen(controller: sudokuController)
+                        child: finished
+                            ? Column(mainAxisSize: MainAxisSize.min, children: [
+                                if (viewingBoard)
+                                  const IgnorePointer(child: SudokuGridWidget())
+                                else if (sudokuController.levelComplete)
+                                  _LevelCompleteScreen(controller: sudokuController)
+                                else
+                                  _GameOverScreen(controller: sudokuController),
+                                TextButton.icon(
+                                  onPressed: () => setState(() => viewingBoard = !viewingBoard),
+                                  icon: Icon(viewingBoard ? Icons.emoji_events_outlined : Icons.visibility_outlined),
+                                  label: Text(viewingBoard ? 'Show result' : 'View board'),
+                                ),
+                              ])
                             : Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [

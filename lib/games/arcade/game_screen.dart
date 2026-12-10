@@ -45,6 +45,7 @@ class _ArcadeState extends State<ArcadeScreen>
   List<String> activeControls = const [];
   SharedPreferences? prefs;
   bool paused = false, leaving = false;
+  bool viewingBoard = false;
   bool _rewardPromptOpen = false;
   ui.Image? photo;
   Offset? origin;
@@ -144,6 +145,7 @@ class _ArcadeState extends State<ArcadeScreen>
     if (g is Sliding) g.photo = photo;
     setState(() {
       game = g;
+      viewingBoard = false;
       activeControls = const [];
       paused = false;
       previous = null;
@@ -385,7 +387,7 @@ class _ArcadeState extends State<ArcadeScreen>
       if (showingResult)
         for (final label in activeControls) label: null,
       for (final (label, run) in actions)
-        if (!showingResult || (game is NumberMerge && label == 'Undo'))
+        if (!showingResult || (!viewingBoard && game is NumberMerge && label == 'Undo'))
           label: switch (label) {
             'Undo (1)' || TubeSort.rewardedUndoLabel when game is TubeSort && !game.canUndo => null,
             'Hint' when !game.canOfferHint => null,
@@ -534,7 +536,7 @@ class _ArcadeState extends State<ArcadeScreen>
                         child: DecoratedBox(
                           position: DecorationPosition.foreground,
                           decoration: BoxDecoration(
-                            color: showingResult
+                            color: showingResult && !viewingBoard
                                 ? Colors.black.withValues(alpha: 0.40)
                                 : Colors.transparent,
                           ),
@@ -542,7 +544,7 @@ class _ArcadeState extends State<ArcadeScreen>
                         ),
                       ),
                     ),
-                  if (showingResult)
+                  if (showingResult && !viewingBoard)
                     LayoutBuilder(
                       builder: (context, bounds) {
                         final height = (bounds.maxWidth / game.aspect).clamp(
@@ -689,6 +691,12 @@ class _ArcadeState extends State<ArcadeScreen>
                     }); }),
                   const SizedBox(height: 8),
                 ],
+                if (game.roundResult.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: () => setState(() => viewingBoard = true),
+                    icon: const Icon(Icons.visibility_outlined),
+                    label: const Text('View board'),
+                  ),
                 Wrap(
                   alignment: WrapAlignment.center,
                   crossAxisAlignment: WrapCrossAlignment.center,
@@ -877,7 +885,12 @@ class _ArcadeState extends State<ArcadeScreen>
           leading: BackButton(onPressed: exit),
           actions: [
             if (g == null) GameHelpButton(widget.spec.id),
-            if (g != null && !g.finished)
+            if (g != null && viewingBoard)
+              TextButton(
+                onPressed: () => setState(() => viewingBoard = false),
+                child: Text('Show result', style: TextStyle(color: Theme.of(context).appBarTheme.foregroundColor)),
+              ),
+            if (g != null && !g.finished && !viewingBoard)
               IconButton(
                 tooltip: paused ? 'Resume' : 'Pause',
                 icon: Icon(paused ? Icons.play_arrow : Icons.pause),

@@ -948,6 +948,13 @@ void main() {
       await tester.tap(find.text('Play'));
       await tester.pumpAndSettle();
       expect(find.text('Task completed'), findsOneWidget);
+      await tester.tap(find.text('View board'));
+      await tester.pumpAndSettle();
+      expect(find.text('Task completed'), findsNothing);
+      expect(find.byKey(ValueKey('board_${daily.id}')), findsOneWidget);
+      await tester.tap(find.text('Show result'));
+      await tester.pumpAndSettle();
+      expect(find.text('Task completed'), findsOneWidget);
       expect(find.text('Play again'), findsNothing);
       expect(find.text('Play next'), findsNothing);
       await tester.tap(find.text('Setup'));

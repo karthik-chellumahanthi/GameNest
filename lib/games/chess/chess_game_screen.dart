@@ -410,7 +410,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
               ),
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Review Board'),
+              child: const Text('View board'),
             ),
             FilledButton(
               onPressed: () {
@@ -513,6 +513,12 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
             onPressed: () => Navigator.of(context).maybePop(),
           ),
           actions: [
+            if (_engine.status.isGameOver)
+              IconButton(tooltip: 'Show result', icon: const Icon(Icons.emoji_events_outlined),
+                onPressed: () {
+                  _gameOverDialogShown = false;
+                  _maybeShowGameOverDialog();
+                }),
             IconButton(
               tooltip: 'Flip board',
               icon: const Icon(Icons.swap_vert),

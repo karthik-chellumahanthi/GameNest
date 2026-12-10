@@ -28,6 +28,7 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
   SharedPreferences? prefs;
   int best = 0;
   bool paused = false, dialog = false;
+  bool viewingBoard = false;
   Timer? autosave;
   String? lastSnapshot;
   @override
@@ -96,6 +97,7 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
   }
 
   void start() {
+    viewingBoard = false;
     setState(() {
       paused = false;
       board = OrchardBoard(Orchard(), changed, HapticFeedback.selectionClick);
@@ -226,6 +228,9 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
           title: const Text('Fruit Merge'),
           leading: BackButton(onPressed: leave),
           actions: [
+            if (viewingBoard && model?.over == true)
+              IconButton(tooltip: 'Show result', icon: const Icon(Icons.emoji_events_outlined),
+                onPressed: () => setState(() => viewingBoard = false)),
             if (game != null && !model!.over)
               IconButton(
                 tooltip: 'Restart',
@@ -291,7 +296,7 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
                                 fit: StackFit.expand,
                                 children: [
                                   LayoutBuilder(
-                                    builder: (context, box) => GestureDetector(
+                                    builder: (context, box) => IgnorePointer(ignoring: model.over, child: GestureDetector(
                                       onTapUp: (d) {
                                         game.point(
                                           d.localPosition.dx / box.maxWidth,
@@ -306,9 +311,9 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
                                         key: ObjectKey(game),
                                         game: game,
                                       ),
-                                    ),
+                                    )),
                                   ),
-                                  if (model.over)
+                                  if (model.over && !viewingBoard)
                                     ColoredBox(
                                       color: Colors.black54,
                                       child: Center(
@@ -396,6 +401,8 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
             onPressed: prefs == null ? null : start,
             child: Text(game == null ? 'Play' : 'Play Again'),
           ),
+          if (game != null)
+            TextButton(onPressed: () => setState(() => viewingBoard = true), child: const Text('View board')),
           if (game != null)
             TextButton(onPressed: leave, child: const Text('Back to Games')),
         ],

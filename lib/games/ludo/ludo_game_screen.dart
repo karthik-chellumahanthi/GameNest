@@ -216,7 +216,7 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Close'),
+            child: const Text('View board'),
           ),
           FilledButton(
             onPressed: () {
@@ -289,6 +289,8 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
         appBar: AppBar(
           title: const Text('Ludo'),
           actions: [
+            if (controller.status == GameStatus.gameOver)
+              IconButton(tooltip: 'Show result', icon: const Icon(Icons.emoji_events_outlined), onPressed: _showWinDialog),
             IconButton(
               tooltip: 'Restart',
               icon: const Icon(Icons.refresh),

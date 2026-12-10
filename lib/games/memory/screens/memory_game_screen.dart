@@ -107,6 +107,13 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
           title: const Text('Memory Game'),
           leading: const BackButton(),
           actions: [
+            ListenableBuilder(
+              listenable: controller,
+              builder: (context, _) => controller.gameOver
+                  ? IconButton(tooltip: 'Show result', icon: const Icon(Icons.emoji_events_outlined),
+                      onPressed: () => _showGameOverDialog(context, controller))
+                  : const SizedBox.shrink(),
+            ),
             IconButton(
               tooltip: 'Restart',
               onPressed: _confirmRestart,
@@ -296,7 +303,7 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
+            child: const Text('View board'),
           ),
         ],
       ),

@@ -8,9 +8,15 @@ import '../../../core/utils/dialog_helper.dart';
 import '../../../core/widgets/game_lifecycle.dart';
 
 /// Main TicTacToe Game Screen
-class TicTacToeGameScreen extends StatelessWidget {
+class TicTacToeGameScreen extends StatefulWidget {
   const TicTacToeGameScreen({super.key});
 
+  @override
+  State<TicTacToeGameScreen> createState() => _TicTacToeGameScreenState();
+}
+
+class _TicTacToeGameScreenState extends State<TicTacToeGameScreen> {
+  bool viewingBoard = false;
   @override
   Widget build(BuildContext context) {
     final controller = context.read<TicTacToeController>();
@@ -28,6 +34,11 @@ class TicTacToeGameScreen extends StatelessWidget {
           elevation: 0,
           leading: const BackButton(),
           actions: [
+            if (roundEnded && viewingBoard)
+              TextButton(
+                onPressed: () => setState(() => viewingBoard = false),
+                child: const Text('Show result', style: TextStyle(color: Colors.white)),
+              ),
             IconButton(
               tooltip: 'Restart',
               icon: const Icon(Icons.refresh),
@@ -35,7 +46,10 @@ class TicTacToeGameScreen extends StatelessWidget {
                 final restart = await DialogHelper.showRestartConfirmation(
                   context,
                 );
-                if (restart && context.mounted) controller.restartGame();
+                if (restart && context.mounted) {
+                  setState(() => viewingBoard = false);
+                  controller.restartGame();
+                }
               },
             ),
           ],
@@ -62,15 +76,19 @@ class TicTacToeGameScreen extends StatelessWidget {
                     alignment: Alignment.center,
                     children: [
                       const TicTacToeBoardWidget(),
-                      if (roundEnded)
+                      if (roundEnded && !viewingBoard)
                         Card(
                           elevation: 6,
                           child: Padding(
                             padding: const EdgeInsets.all(16),
-                            child: FilledButton(
+                            child: Column(mainAxisSize: MainAxisSize.min, children: [
+                              TextButton(onPressed: () => setState(() => viewingBoard = true),
+                                child: const Text('View board')),
+                              FilledButton(
                               onPressed: controller.restartGame,
                               child: const Text('Play again'),
                             ),
+                            ]),
                           ),
                         ),
                     ],
