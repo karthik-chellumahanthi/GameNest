@@ -40,6 +40,11 @@ dependencies:
   forge2d: 0.14.2+1
   image_picker: ^1.2.4
   google_mobile_ads: ^9.2.0
+  firebase_core: ^5.1.0
+  firebase_auth: ^7.0.1
+  cloud_firestore: ^7.1.0
+  cloud_functions: ^7.0.1
+  google_sign_in: ^7.2.0
 
 dev_dependencies:
   flutter_test:

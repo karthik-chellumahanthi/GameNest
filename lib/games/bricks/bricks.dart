@@ -41,6 +41,7 @@ class Bricks extends Session {
   double get aspect => .74;
   int level = 1, score = 0, lives = 1;
   bool _usedAdContinue = false;
+  bool _heartSpawnedThisGame = false;
   bool get canContinueAfterGameOver => result == _gameOver && !_usedAdContinue;
   double paddle = .5, clock = 0, wide = 0, slow = 0, shield = 0;
   final bricks = <Brick>[], balls = <Ball>[], drops = <(Offset, int)>[];
@@ -172,8 +173,13 @@ class Bricks extends Session {
           if (brick.hp > 0 && --brick.hp == 0) {
             score += [0, 10, 30, 100][brick.maxHp];
             record(score);
-            if (random.nextInt(5) == 0) {
-              drops.add((rect.center, random.nextInt(5)));
+            if (random.nextInt(10) == 0) {
+              const commonPowerUps = [0, 1, 2, 4];
+              // One in 20 drops is a heart while the game is eligible.
+              final heart = !_heartSpawnedThisGame && random.nextInt(20) == 0;
+              final kind = heart ? 3 : commonPowerUps[random.nextInt(commonPowerUps.length)];
+              if (heart) _heartSpawnedThisGame = true;
+              drops.add((rect.center, kind));
             }
             bricks.remove(brick);
           }
@@ -208,7 +214,7 @@ class Bricks extends Session {
       : powerUpGuide;
 
   static const powerUpGuide =
-      '↔ Wide   •   ✣ Multiball   •   ◷ Slow   •   ♥ Life   •   ▰ Shield';
+      '↔\u00a0Wide   ⚽\u00a0Multiball   ❄\u00a0Slow   ♥\u00a0Life   ▰\u00a0Shield';
   @override
   void draw(Canvas c, Size s) {
     c.save();
@@ -265,7 +271,7 @@ class Bricks extends Session {
         height: 26,
       );
       c.drawCircle(r.center, 13, Paint()..color = palette[k]);
-      caption(c, r, ['↔', '✣', '◷', '♥', '▰'][k], Colors.white);
+      caption(c, r, const ['↔', '⚽', '❄', '♥', '▰'][k], Colors.white);
     }
   }
 }

@@ -196,6 +196,8 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
     try {
       final accepted = await DialogHelper.showRewardPrompt(
         context,
+        gameId: 'chess',
+        reason: 'hint',
         message: 'Watch an ad to highlight a suggested move.',
       );
       if (!accepted || !mounted || request != _hintGeneration) return;
@@ -399,6 +401,8 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
           actions: [
             if (_canContinueAfterGameOver)
               ContinueRewardButtons(
+                gameId: 'chess',
+                reason: 'continue_round',
                 onReward: () {
                   Navigator.of(dialogContext).pop();
                   _watchAdToContinue();
@@ -498,7 +502,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
       onPause: _delay.pause,
       onResume: _delay.resume,
       child: Scaffold(
-        bottomNavigationBar: const GameplayBannerSpace(),
+        bottomNavigationBar: const GameplayBannerSpace(gameId: 'chess'),
         appBar: AppBar(
           title: Text(
             _isBotMode ? 'Chess • $_difficultyLabel' : 'Chess • 2P',
@@ -557,6 +561,8 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
                             if (!_engine.status.isGameOver) _buildHintButton(),
                             if (_reviewingResult && _canContinueAfterGameOver)
                               ContinueRewardButtons(
+                                gameId: 'chess',
+                                reason: 'continue_round',
                                 onReward: _watchAdToContinue,
                               ),
                           ],

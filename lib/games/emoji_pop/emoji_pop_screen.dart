@@ -232,7 +232,7 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
         _confirmExit();
       },
       child: Scaffold(
-        bottomNavigationBar: const GameplayBannerSpace(),
+        bottomNavigationBar: const GameplayBannerSpace(gameId: 'emoji_pop'),
         body: Container(
           decoration: const BoxDecoration(
             gradient: LinearGradient(
@@ -550,6 +550,8 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
                         style: TextStyle(color: Colors.black87),
                       ),
                       ContinueRewardButtons(
+                        gameId: 'emoji_pop',
+                        reason: 'continue_round',
                         adStyle: FilledButton.styleFrom(
                           backgroundColor: Colors.blue.shade800,
                           foregroundColor: Colors.white,

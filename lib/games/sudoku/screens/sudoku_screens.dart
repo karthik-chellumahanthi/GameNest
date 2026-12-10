@@ -138,7 +138,7 @@ class SudokuGameScreenGame extends StatelessWidget {
       onPause: controller.pause,
       onResume: controller.resume,
       child: Scaffold(
-        bottomNavigationBar: const GameplayBannerSpace(),
+        bottomNavigationBar: const GameplayBannerSpace(gameId: 'sudoku'),
         appBar: AppBar(
           title: Text(
             'Level ${context.watch<SudokuController>().getCurrentLevel()}',
@@ -148,46 +148,37 @@ class SudokuGameScreenGame extends StatelessWidget {
         ),
         body: Consumer<SudokuController>(
           builder: (context, sudokuController, _) {
-            if (sudokuController.levelComplete) {
-              return Center(
-                child: SingleChildScrollView(
-                  child: _LevelCompleteScreen(controller: sudokuController),
-                ),
-              );
-            }
-
-            if (sudokuController.gameOver) {
-              return Center(
-                child: SingleChildScrollView(
-                  child: _GameOverScreen(controller: sudokuController),
-                ),
-              );
-            }
-
+            final finished = sudokuController.levelComplete || sudokuController.gameOver;
             return SafeArea(
               top: false,
               child: LayoutBuilder(
                 builder: (context, bounds) {
-                  final controlsHeight =
-                      250 * MediaQuery.textScalerOf(context).scale(1);
-                  final gridWidth = (bounds.maxHeight - controlsHeight).clamp(
-                    260.0,
-                    520.0,
-                  );
-                  return SingleChildScrollView(
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 520),
-                        child: Column(
-                          children: [
-                            _GameHeader(controller: sudokuController),
-                            ConstrainedBox(
-                              constraints: BoxConstraints(maxWidth: gridWidth),
-                              child: const SudokuGridWidget(),
-                            ),
-                            const SudokuNumberPad(),
-                          ],
-                        ),
+                  final width = bounds.maxWidth.clamp(0.0, 520.0);
+                  final compact = bounds.maxHeight < 560;
+                  final gridWidth = (bounds.maxHeight -
+                          250 * MediaQuery.textScalerOf(context).scale(1))
+                      .clamp(216.0, 520.0);
+                  return Align(
+                    alignment: finished ? Alignment.center : Alignment.topCenter,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: SizedBox(
+                        width: width,
+                        child: sudokuController.levelComplete
+                            ? _LevelCompleteScreen(controller: sudokuController)
+                            : sudokuController.gameOver
+                            ? _GameOverScreen(controller: sudokuController)
+                            : Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _GameHeader(controller: sudokuController, compact: compact),
+                                  ConstrainedBox(
+                                    constraints: BoxConstraints(maxWidth: gridWidth),
+                                    child: const SudokuGridWidget(),
+                                  ),
+                                  const SudokuNumberPad(),
+                                ],
+                              ),
                       ),
                     ),
                   );
@@ -205,12 +196,13 @@ class SudokuGameScreenGame extends StatelessWidget {
 class _GameHeader extends StatelessWidget {
   final SudokuController controller;
 
-  const _GameHeader({required this.controller});
+  final bool compact;
+  const _GameHeader({required this.controller, required this.compact});
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.all(compact ? 6 : 16),
       color: Colors.grey[100],
       child: Wrap(
         alignment: WrapAlignment.spaceAround,
@@ -386,7 +378,13 @@ class _GameOverScreen extends StatelessWidget {
           if (controller.canContinueAfterGameOver) ...[
             const SizedBox(height: 12),
             const Text('Restore one heart and keep your puzzle progress.'),
-            ContinueRewardButtons(onReward: () { controller.continueAfterGameOver(); }),
+            ContinueRewardButtons(
+              gameId: 'sudoku',
+              reason: 'continue_round',
+              onReward: () {
+                controller.continueAfterGameOver();
+              },
+            ),
           ],
           const SizedBox(height: 40),
           Wrap(

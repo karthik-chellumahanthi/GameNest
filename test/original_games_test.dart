@@ -23,7 +23,7 @@ void main() {
     prefs = await SharedPreferences.getInstance();
   });
   test(
-    'all 60 shipped layouts solve through board controls and unlock in order',
+    'all 120 shipped layouts solve through board controls and unlock in order',
     () {
       final solutions =
           jsonDecode(
@@ -32,7 +32,7 @@ void main() {
               as Map;
       for (final entry in solutions.entries) {
         final spec = arcadeGames.firstWhere((s) => s.id == entry.key);
-        for (int level = 0; level < 15; level++) {
+        for (int level = 0; level < 30; level++) {
           final g = spec.start({'Mode': 'Classic'}, prefs) as LevelSession;
           expect(g.level, level);
           for (final int i in entry.value[level]) {
@@ -63,7 +63,7 @@ void main() {
       }
       expect(game.finished,isTrue);
     }
-    for (int level=0; level<15; level++) {
+    for (int level=0; level<30; level++) {
       final pipes = PipeGarden({'Mode':'Classic'},prefs)..select(level);
       for (int i=0;i<108 && !pipes.finished;i++) {
         pipes.actions.firstWhere((a)=>a.$1=='Hint').$2();

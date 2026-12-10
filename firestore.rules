@@ -1,0 +1,475 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Project: GameNest (gamenest-834), Standard Edition (default) database
+    //
+    // Security posture:
+    //   - Client writes are disabled across all collections (`allow write: if false;`).
+    //   - Account provisioning (`ensureUserAccount`), Play Billing verification,
+    //     wallet mutations (`spendCoins`), and 48-hour deletion/recovery transitions
+    //     (`requestAccountDeletion`, `recoverAccount`) run strictly in trusted Blaze
+    //     Cloud Functions via the Firebase Admin SDK.
+    //   - Global policy config (`appConfig/passPolicy`) is managed via Firebase
+    //     Console / Admin SDK and readable only by authenticated clients.
+    //
+    // Collection: appConfig
+    // Document ID: passPolicy (exact path: /appConfig/passPolicy)
+    // Fields:
+    //   - includeCurrentAndFutureByDefault: bool (required) - Whether passes cover new games by default
+    //   - excludedGameIds: list<string> (required, max 500 items, <= 64 chars each) - Excluded game IDs
+    //
+    // Collection: users
+    // Document ID: {uid} (must match Firebase Auth UID)
+    // Fields:
+    //   - uid: string (required, immutable, <= 128 chars, equals document ID {uid})
+    //   - accountCode: string (required, immutable, 10-digit numeric string `^[0-9]{10}$`)
+    //   - email: string | null (optional/nullable, valid email format, <= 320 chars)
+    //   - displayName: string | null (optional/nullable, <= 100 chars)
+    //   - authProvider: string (required, enum: "password" | "google")
+    //   - platform: string (required, immutable, enum: "android")
+    //   - appVersionCreated: string (required, immutable, 1..32 chars)
+    //   - createdAt: timestamp (required, immutable)
+    //   - lastLoginAt: timestamp (required, >= createdAt)
+    //   - updatedAt: timestamp (required, >= createdAt)
+    //   - wallet: map (required, server-managed)
+    //       - coinBalance: int (required, >= 0)
+    //       - totalCoinsPurchased: int (required, >= 0)
+    //       - totalCoinsSpent: int (required, >= 0)
+    //       - lastCoinChangeAt: timestamp | null (required; timestamp of last coin change, or null before first change)
+    //   - adFreePass: map (required, server-managed)
+    //       - isActive: bool (required)
+    //       - passType: string | null (optional/nullable, <= 64 chars; e.g. "monthly" | "yearly" | "lifetime")
+    //       - productId: string | null (optional/nullable, <= 128 chars)
+    //       - status: string (required, <= 64 chars; e.g. "none" | "active" | "expired" | "canceled" | "grace_period" | "on_hold" | "paused" | "revoked")
+    //       - purchasedAt: timestamp | null (optional/nullable)
+    //       - startsAt: timestamp | null (optional/nullable)
+    //       - expiresAt: timestamp | null (optional/nullable)
+    //       - autoRenewing: bool (required)
+    //       - includeFutureGames: bool (required)
+    //       - coveredGameIds: list<string> (required, max 500 items)
+    //       - excludedGameIds: list<string> (required, max 500 items)
+    //       - activePurchaseId: string | null (optional/nullable, <= 128 chars)
+    //   - deletion: map (required, server-managed 48-hour soft-deletion & recovery)
+    //       - status: string (required, enum: "none" | "pending")
+    //       - requestedAt: timestamp | null (required timestamp when status == "pending")
+    //       - scheduledPurgeAt: timestamp | null (required timestamp > requestedAt when status == "pending")
+    //       - recoveredAt: timestamp | null (optional/nullable)
+    //
+    // Subcollection: users/{uid}/purchases
+    // Document ID: {purchaseId}
+    // Client queries: .orderBy('createdAt', descending: true).limit(50)
+    // Access: Owner-only read, no client writes (written strictly by Cloud Functions)
+    // Fields:
+    //   - createdAt: timestamp (required; used for descending purchase history ordering)
+    //   - Server-managed Play Billing verification fields (productId, purchaseType, status, orderId, etc.)
+    //
+    // Subcollection: users/{uid}/coinTransactions
+    // Document ID: {txId}
+    // Client queries: .orderBy('createdAt', descending: true).limit(100)
+    // Access: Owner-only read, no client writes (written strictly by Cloud Functions)
+    // Fields:
+    //   - createdAt: timestamp (required; used for descending transaction ledger ordering)
+    //   - Server-managed coin ledger fields (type, amount, balanceAfter, reason, etc.)
+    //
+    // Collection: accountCodes
+    // Document ID: {accountCode}
+    // Access: Server-only uniqueness lock (allow read, write: if false;)
+    //
+    // Collection: purchaseTokens
+    // Document ID: {tokenHash}
+    // Access: Server-only Play Billing replay/uniqueness lock (allow read, write: if false;)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the caller is authenticated via Firebase Auth
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the caller owns the document path by UID
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if the caller owns the existing resource via its stored uid field
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    // Verify UID on create matches the authenticated caller
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Ensure UID is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required top-level fields exist on the incoming document
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate the incoming document contains only allowed top-level fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate immutable fields did not change on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate a top-level string field's length bounds
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+        request.resource.data[field].size() >= minLen &&
+        request.resource.data[field].size() <= maxLen;
+    }
+
+    // Validate a string value is non-empty and within max length
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    // Validate an optional top-level string field if present
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is string &&
+          request.resource.data[field].size() >= minLen &&
+          request.resource.data[field].size() <= maxLen);
+    }
+
+    // Validate a nullable string value within length bounds
+    function isNullableString(val, minLen, maxLen) {
+      return val == null ||
+        (val is string && val.size() >= minLen && val.size() <= maxLen);
+    }
+
+    // Validate an optional/nullable string field on a map
+    function hasValidOptionalNullableString(obj, field, minLen, maxLen) {
+      return !(field in obj) || isNullableString(obj[field], minLen, maxLen);
+    }
+
+    // Validate URL format (must use https:// or http://)
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 2048 &&
+        (url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    // Validate email format and RFC max length
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 320 &&
+        email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    // Validate a nullable email value
+    function isNullableEmail(val) {
+      return val == null || isValidEmail(val);
+    }
+
+    // Validate ISO 8601 date string format (YYYY-MM-DDTHH:MM:SS)
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() <= 64 &&
+        dateStr.matches('^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$');
+    }
+
+    // Validate that a storage/resource path is scoped to the authenticated user
+    function isScopedPath(path) {
+      return isAuthenticated() &&
+        path is string &&
+        path.size() <= 512 &&
+        path.matches('^users/' + request.auth.uid + '/.*');
+    }
+
+    // Validate a positive number on a top-level field
+    function isPositive(field) {
+      return request.resource.data[field] is number && request.resource.data[field] > 0;
+    }
+
+    // Validate a non-negative integer value
+    function isNonNegativeInt(val) {
+      return val is int && val >= 0;
+    }
+
+    // Validate a list and enforce maximum size bounds
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    // Validate a list of bounded game/item ID strings
+    function isValidStringList(listVal, maxItems) {
+      return listVal is list &&
+        listVal.size() <= maxItems &&
+        (listVal.size() == 0 || isNonEmptyString(listVal[0], 64));
+    }
+
+    // Validate a map contains only allowed keys
+    function isValidMap(mapData, allowedKeys) {
+      return mapData is map && mapData.keys().hasOnly(allowedKeys);
+    }
+
+    // Validate a nullable timestamp value
+    function isNullableTimestamp(val) {
+      return val == null || val is timestamp;
+    }
+
+    // Validate an optional/nullable timestamp field on a map
+    function hasValidOptionalNullableTimestamp(obj, field) {
+      return !(field in obj) || isNullableTimestamp(obj[field]);
+    }
+
+    // Validate a timestamp is recent (within the last 5 minutes, not in the future)
+    function isRecent(time) {
+      return time is timestamp &&
+        time > request.time - duration.value(5, 'm') &&
+        time <= request.time;
+    }
+
+    // Validate 10-digit unique account code format
+    function isValidAccountCode(code) {
+      return code is string && code.matches('^[0-9]{10}$');
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+    // Note: All collections below lock down client writes (`allow write: if false;`),
+    // as mutations occur exclusively via trusted Admin SDK Cloud Functions or
+    // Firebase Console. These validators codify the schema and invariants so any
+    // future controlled client-write rule can enforce them on both create & update.
+
+    function isValidPassPolicy(data) {
+      return data is map &&
+        data.keys().hasAll(['includeCurrentAndFutureByDefault', 'excludedGameIds']) &&
+        data.keys().hasOnly(['includeCurrentAndFutureByDefault', 'excludedGameIds']) &&
+        data.includeCurrentAndFutureByDefault is bool &&
+        isValidStringList(data.excludedGameIds, 500);
+    }
+
+    function isValidWallet(wallet) {
+      return wallet is map &&
+        wallet.keys().hasAll([
+          'coinBalance',
+          'totalCoinsPurchased',
+          'totalCoinsSpent',
+          'lastCoinChangeAt'
+        ]) &&
+        wallet.keys().hasOnly([
+          'coinBalance',
+          'totalCoinsPurchased',
+          'totalCoinsSpent',
+          'lastCoinChangeAt'
+        ]) &&
+        isNonNegativeInt(wallet.coinBalance) &&
+        isNonNegativeInt(wallet.totalCoinsPurchased) &&
+        isNonNegativeInt(wallet.totalCoinsSpent) &&
+        isNullableTimestamp(wallet.lastCoinChangeAt);
+    }
+
+    function isValidAdFreePass(pass) {
+      return pass is map &&
+        pass.keys().hasAll([
+          'isActive',
+          'status',
+          'autoRenewing',
+          'includeFutureGames',
+          'coveredGameIds',
+          'excludedGameIds'
+        ]) &&
+        pass.keys().hasOnly([
+          'isActive',
+          'passType',
+          'productId',
+          'status',
+          'purchasedAt',
+          'startsAt',
+          'expiresAt',
+          'autoRenewing',
+          'includeFutureGames',
+          'coveredGameIds',
+          'excludedGameIds',
+          'activePurchaseId'
+        ]) &&
+        pass.isActive is bool &&
+        hasValidOptionalNullableString(pass, 'passType', 1, 64) &&
+        hasValidOptionalNullableString(pass, 'productId', 1, 128) &&
+        isNonEmptyString(pass.status, 64) &&
+        hasValidOptionalNullableTimestamp(pass, 'purchasedAt') &&
+        hasValidOptionalNullableTimestamp(pass, 'startsAt') &&
+        hasValidOptionalNullableTimestamp(pass, 'expiresAt') &&
+        pass.autoRenewing is bool &&
+        pass.includeFutureGames is bool &&
+        isValidStringList(pass.coveredGameIds, 500) &&
+        isValidStringList(pass.excludedGameIds, 500) &&
+        hasValidOptionalNullableString(pass, 'activePurchaseId', 1, 128);
+    }
+
+    function isValidDeletionState(deletion) {
+      return deletion is map &&
+        deletion.keys().hasAll(['status']) &&
+        deletion.keys().hasOnly([
+          'status',
+          'requestedAt',
+          'scheduledPurgeAt',
+          'recoveredAt'
+        ]) &&
+        deletion.status in ['none', 'pending'] &&
+        hasValidOptionalNullableTimestamp(deletion, 'requestedAt') &&
+        hasValidOptionalNullableTimestamp(deletion, 'scheduledPurgeAt') &&
+        hasValidOptionalNullableTimestamp(deletion, 'recoveredAt') &&
+        (
+          deletion.status == 'none' ||
+          (
+            'requestedAt' in deletion &&
+            'scheduledPurgeAt' in deletion &&
+            deletion.requestedAt is timestamp &&
+            deletion.scheduledPurgeAt is timestamp &&
+            deletion.scheduledPurgeAt > deletion.requestedAt
+          )
+        );
+    }
+
+    function isValidUser(data, uid) {
+      return data is map &&
+        data.keys().hasAll([
+          'uid',
+          'accountCode',
+          'authProvider',
+          'platform',
+          'appVersionCreated',
+          'createdAt',
+          'lastLoginAt',
+          'updatedAt',
+          'wallet',
+          'adFreePass',
+          'deletion'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'accountCode',
+          'email',
+          'displayName',
+          'authProvider',
+          'platform',
+          'appVersionCreated',
+          'createdAt',
+          'lastLoginAt',
+          'updatedAt',
+          'wallet',
+          'adFreePass',
+          'deletion'
+        ]) &&
+        isNonEmptyString(data.uid, 128) &&
+        data.uid == uid &&
+        isValidAccountCode(data.accountCode) &&
+        (!('email' in data) || isNullableEmail(data.email)) &&
+        (!('displayName' in data) || isNullableString(data.displayName, 0, 100)) &&
+        data.authProvider in ['password', 'google'] &&
+        data.platform == 'android' &&
+        isNonEmptyString(data.appVersionCreated, 32) &&
+        data.createdAt is timestamp &&
+        data.lastLoginAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.updatedAt >= data.createdAt &&
+        data.lastLoginAt >= data.createdAt &&
+        isValidWallet(data.wallet) &&
+        isValidAdFreePass(data.adFreePass) &&
+        isValidDeletionState(data.deletion);
+    }
+
+    // If controlled client profile updates (e.g. displayName) are ever allowed in the
+    // future, enforce this in update alongside locking server-owned nested maps
+    // (`wallet`, `adFreePass`, `deletion`) and identity fields.
+    function isValidUserUpdate(nextData, prevData, uid) {
+      return isValidUser(nextData, uid) &&
+        !nextData.diff(prevData).affectedKeys().hasAny([
+          'uid',
+          'accountCode',
+          'authProvider',
+          'platform',
+          'appVersionCreated',
+          'createdAt',
+          'wallet',
+          'adFreePass',
+          'deletion'
+        ]) &&
+        nextData.updatedAt >= prevData.updatedAt;
+    }
+
+    function isValidPurchaseRecord(data, uid) {
+      return data is map &&
+        data.keys().hasAll(['createdAt']) &&
+        data.createdAt is timestamp &&
+        (!('uid' in data) || (isNonEmptyString(data.uid, 128) && data.uid == uid));
+    }
+
+    function isValidCoinTransactionRecord(data, uid) {
+      return data is map &&
+        data.keys().hasAll(['createdAt']) &&
+        data.createdAt is timestamp &&
+        (!('uid' in data) || (isNonEmptyString(data.uid, 128) && data.uid == uid));
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Default deny for all unmatched paths and nested subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global pass policy configuration (Firebase Console / Admin SDK managed only)
+    match /appConfig/passPolicy {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    // User profile, wallet, ad-free pass, and deletion state (server-managed writes)
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+
+      // Play Billing purchase history:
+      // Supports client query: .orderBy('createdAt', descending: true).limit(50)
+      match /purchases/{purchaseId} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+
+      // Virtual coin transaction ledger:
+      // Supports client query: .orderBy('createdAt', descending: true).limit(100)
+      match /coinTransactions/{txId} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+    }
+
+    // Server-only uniqueness lock for 10-digit user account codes
+    match /accountCodes/{accountCode} {
+      allow read, write: if false;
+    }
+
+    // Server-only replay/uniqueness lock for hashed Play Billing purchase tokens
+    match /purchaseTokens/{tokenHash} {
+      allow read, write: if false;
+    }
+  }
+}

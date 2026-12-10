@@ -19,7 +19,9 @@ class ParcelSprint extends LevelSession with RewardedContinue {
     reset();
   }
   @override
-  int get columns => 4 + level ~/ 5;
+  int get levelCount => levels.length;
+  @override
+  int get columns => 4 + (level ~/ 5).clamp(0, 2);
   @override
   bool get eligibleForContinue => !levelComplete && moves >= budget;
 

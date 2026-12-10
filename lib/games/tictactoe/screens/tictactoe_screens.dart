@@ -21,7 +21,7 @@ class TicTacToeGameScreen extends StatelessWidget {
       onPause: controller.delay.pause,
       onResume: controller.delay.resume,
       child: Scaffold(
-        bottomNavigationBar: const GameplayBannerSpace(),
+        bottomNavigationBar: const GameplayBannerSpace(gameId: 'tictactoe'),
         appBar: AppBar(
           title: const Text('TicTacToe'),
           centerTitle: true,

@@ -20,7 +20,9 @@ class JumpGarden extends LevelSession {
     reset();
   }
   @override
-  int get columns => 4 + level ~/ 5;
+  int get levelCount => levels.length;
+  @override
+  int get columns => 4 + (level ~/ 5).clamp(0, 2);
   late Set<int> pegs;
   int? selected;
   (int, int)? hintJump;

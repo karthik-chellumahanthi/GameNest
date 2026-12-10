@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
+import '../models/account_models.dart';
+
 /// Controls banner slot maximum height in logical pixels so loaded banners
 /// fit cleanly inside [GameplayBannerSpace].
 const double gameplayBannerSlotHeight = 108.0;
@@ -35,9 +37,16 @@ class AdService {
   final ValueNotifier<bool> _bannersEnabled = ValueNotifier<bool>(true);
   ValueListenable<bool> get bannersEnabled => _bannersEnabled;
 
+  final ValueNotifier<int> _passRevision = ValueNotifier<int>(0);
+  ValueListenable<int> get passRevision => _passRevision;
+
+  AdFreePassState _activePass = AdFreePassState.empty;
+  PassPolicy _passPolicy = PassPolicy.allowAll;
+  String? _activeGameId;
+
+  String? get activeGameId => _activeGameId;
+
   Future<bool>? _initFuture;
-  bool _consentChecked = false;
-  bool _canRequestAds = false;
   bool _sdkInitialized = false;
 
   RewardedAd? _rewardedAd;
@@ -99,10 +108,32 @@ class AdService {
     }
   }
 
-  /// Ensures UMP consent status and the Google Mobile Ads SDK are initialized.
+  /// Syncs the current user's Ad-Free Pass entitlement and global exclusions.
+  void syncPassEntitlement({
+    required AdFreePassState pass,
+    required PassPolicy policy,
+  }) {
+    _activePass = pass;
+    _passPolicy = policy;
+    _passRevision.value++;
+  }
+
+  /// Tracks the currently open game ID so dialogs respect per-game pass coverage.
+  void setActiveGameId(String? gameId) {
+    _activeGameId = gameId;
+  }
+
+  /// Returns true when banner ads should be shown for [gameId].
+  bool isBannerEnabledForGame([String? gameId]) {
+    if (!_bannersEnabled.value) return false;
+    final target = gameId ?? _activeGameId;
+    return !_activePass.coversGame(target, policy: _passPolicy);
+  }
+
+  /// Ensures the Google Mobile Ads SDK is initialized and preloads a rewarded ad.
   Future<bool> ensureInitialized() async {
     if (!isSupported) return false;
-    if (_sdkInitialized && _canRequestAds) return true;
+    if (_sdkInitialized) return true;
     return await (_initFuture ??= _initializeInternal().whenComplete(() {
       _initFuture = null;
     }));
@@ -111,15 +142,6 @@ class AdService {
   Future<bool> _initializeInternal() async {
     if (!isSupported) return false;
     try {
-      if (!_consentChecked) {
-        await _requestConsentUpdate().timeout(
-          const Duration(seconds: 5),
-          onTimeout: () {},
-        );
-      }
-      _canRequestAds = await ConsentInformation.instance.canRequestAds();
-      if (!_canRequestAds) return false;
-
       if (!_sdkInitialized) {
         await MobileAds.instance.initialize();
         _sdkInitialized = true;
@@ -129,23 +151,6 @@ class AdService {
     } catch (_) {
       return false;
     }
-  }
-
-  Future<void> _requestConsentUpdate() {
-    final completer = Completer<void>();
-    ConsentInformation.instance.requestConsentInfoUpdate(
-      ConsentRequestParameters(),
-      () {
-        ConsentForm.loadAndShowConsentFormIfRequired((_) {
-          _consentChecked = true;
-          if (!completer.isCompleted) completer.complete();
-        });
-      },
-      (_) {
-        if (!completer.isCompleted) completer.complete();
-      },
-    );
-    return completer.future;
   }
 
   /// Preloads a rewarded ad if one is not already cached or loading.
@@ -255,9 +260,11 @@ class AdService {
     debugReadyRewardedOverride = null;
     debugIsShowingAdOverride = null;
     _bannersEnabled.value = true;
+    _activePass = AdFreePassState.empty;
+    _passPolicy = PassPolicy.allowAll;
+    _activeGameId = null;
+    _passRevision.value++;
     _isShowingFullScreenAd = false;
-    _consentChecked = false;
-    _canRequestAds = false;
     _sdkInitialized = false;
     _initFuture = null;
     _rewardedLoadFuture = null;
@@ -271,9 +278,11 @@ class GameplayBannerAd extends StatefulWidget {
   const GameplayBannerAd({
     super.key,
     this.maxHeight = gameplayBannerSlotHeight,
+    this.gameId,
   });
 
   final double maxHeight;
+  final String? gameId;
 
   @override
   State<GameplayBannerAd> createState() => _GameplayBannerAdState();
@@ -291,6 +300,7 @@ class _GameplayBannerAdState extends State<GameplayBannerAd> {
   void initState() {
     super.initState();
     AdService.instance.bannersEnabled.addListener(_onBannerToggleChanged);
+    AdService.instance.passRevision.addListener(_onBannerToggleChanged);
   }
 
   @override
@@ -300,7 +310,7 @@ class _GameplayBannerAdState extends State<GameplayBannerAd> {
   }
 
   void _onBannerToggleChanged() {
-    if (!AdService.instance.bannersEnabled.value) {
+    if (!AdService.instance.isBannerEnabledForGame(widget.gameId)) {
       _disposeBanner();
       if (mounted) setState(() {});
     } else {
@@ -323,7 +333,9 @@ class _GameplayBannerAdState extends State<GameplayBannerAd> {
 
   void _loadIfNeeded() {
     final service = AdService.instance;
-    if (!service.isSupported || !service.bannersEnabled.value) return;
+    if (!service.isSupported || !service.isBannerEnabledForGame(widget.gameId)) {
+      return;
+    }
 
     final media = MediaQuery.of(context);
     final width = media.size.width.truncate();
@@ -343,7 +355,7 @@ class _GameplayBannerAdState extends State<GameplayBannerAd> {
     if (unitId == null || !await service.ensureInitialized()) return;
     if (!mounted ||
         generation != _loadGeneration ||
-        !service.bannersEnabled.value) {
+        !service.isBannerEnabledForGame(widget.gameId)) {
       return;
     }
 
@@ -409,6 +421,7 @@ class _GameplayBannerAdState extends State<GameplayBannerAd> {
   @override
   void dispose() {
     AdService.instance.bannersEnabled.removeListener(_onBannerToggleChanged);
+    AdService.instance.passRevision.removeListener(_onBannerToggleChanged);
     _disposeBanner();
     super.dispose();
   }
@@ -416,7 +429,7 @@ class _GameplayBannerAdState extends State<GameplayBannerAd> {
   @override
   Widget build(BuildContext context) {
     final service = AdService.instance;
-    if (!service.bannersEnabled.value) {
+    if (!service.isBannerEnabledForGame(widget.gameId)) {
       return const SizedBox.shrink();
     }
     if (service.debugBannerBuilder case final builder?) {

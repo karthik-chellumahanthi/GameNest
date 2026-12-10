@@ -1,8 +1,12 @@
 import 'dart:async';
 
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'core/theme/app_theme.dart';
+import 'firebase_options.dart';
+import 'services/account_service.dart';
 import 'services/ad_service.dart';
 import 'screens/home_screen.dart';
 import 'games/memory/screens/memory_game_screen.dart';
@@ -17,8 +21,14 @@ import 'models/game_model.dart';
 import 'games/arcade/catalog.dart';
 import 'games/arcade/game_screen.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
+  }
+  await AccountService.instance.initialize();
   unawaited(AdService.instance.ensureInitialized());
   runApp(const GameNestApp());
 }

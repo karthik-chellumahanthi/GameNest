@@ -41,7 +41,10 @@ class TubeSort extends Session {
 
   late List<List<int>> _initialTubes;
   late List<List<int>> _tubes;
-  final List<_PourMove> _undoStack = [];
+  final _history = <_PourMove>[];
+  static const rewardedUndoLabel = 'Undo (ad or coins)';
+  bool _undoUsed = false;
+  bool get canUndo => !finished && _history.isNotEmpty;
   int? _selectedTube;
   int _moves = 0;
   bool _extraTubeAdded = false;
@@ -78,7 +81,7 @@ class TubeSort extends Session {
 
   @override
   List<(String, VoidCallback)> get actions => [
-        ('Undo', undo),
+        (_undoUsed ? rewardedUndoLabel : 'Undo (1)', undo),
         if (!_extraTubeAdded) ('+1 Tube', addExtraTube),
         ('Reset', resetPuzzle),
       ];
@@ -93,7 +96,8 @@ class TubeSort extends Session {
   void loadTestTubes(List<List<int>> tubes) {
     _initialTubes = tubes.map((t) => List<int>.from(t)).toList();
     _tubes = tubes.map((t) => List<int>.from(t)).toList();
-    _undoStack.clear();
+    _history.clear();
+    _undoUsed = false;
     _selectedTube = null;
     _moves = 0;
     _extraTubeAdded = false;
@@ -106,7 +110,8 @@ class TubeSort extends Session {
   void replay() {
     _initialTubes = _generatePuzzle(_colorCount);
     _tubes = _initialTubes.map((t) => List<int>.from(t)).toList();
-    _undoStack.clear();
+    _history.clear();
+    _undoUsed = false;
     _selectedTube = null;
     _moves = 0;
     _extraTubeAdded = false;
@@ -118,7 +123,8 @@ class TubeSort extends Session {
   void resetPuzzle() {
     if (finished) return;
     _tubes = _initialTubes.map((t) => List<int>.from(t)).toList();
-    _undoStack.clear();
+    _history.clear();
+    _undoUsed = false;
     _selectedTube = null;
     _moves = 0;
     _extraTubeAdded = false;
@@ -135,8 +141,9 @@ class TubeSort extends Session {
   }
 
   void undo() {
-    if (finished || _undoStack.isEmpty) return;
-    final last = _undoStack.removeLast();
+    if (!canUndo) return;
+    final last = _history.removeLast();
+    _undoUsed = true;
     for (int i = 0; i < last.count; i++) {
       _tubes[last.from].add(_tubes[last.to].removeLast());
     }
@@ -265,7 +272,7 @@ class TubeSort extends Session {
       dst.add(src.removeLast());
       moved++;
     }
-    _undoStack.add(_PourMove(from, to, moved));
+    _history.add(_PourMove(from, to, moved));
     _moves += 1;
     _selectedTube = null;
     _justPouredTo = to;

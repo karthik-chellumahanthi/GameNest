@@ -234,6 +234,8 @@ class SudokuNumberPad extends StatelessWidget {
     controller.stopTimer();
     final accepted = await DialogHelper.showRewardPrompt(
       context,
+      gameId: 'sudoku',
+      reason: 'hint',
       message: 'Watch an ad to reveal the answer in one empty square.',
     );
     if (!context.mounted || controller.board != board || controller.gameOver) {

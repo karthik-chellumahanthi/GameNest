@@ -117,13 +117,16 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
     final coins = count == 1 ? 'one coin' : 'two coins';
     final accept = await DialogHelper.showRewardPrompt(
       context,
+      gameId: 'ludo',
+      reason: 'release_coins',
       title: 'Release $coins?',
       message:
           'Watch an ad to place $coins on your start square, then roll as usual.',
     );
     _confirmationDialogOpen = false;
-    if (mounted && gen == _gameGeneration)
+    if (mounted && gen == _gameGeneration) {
       controller.answerReleaseOffer(accept);
+    }
   }
 
   Future<void> _maybeTakeBotTurn() async {
@@ -282,7 +285,7 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
         _handleTurn();
       },
       child: Scaffold(
-        bottomNavigationBar: const GameplayBannerSpace(),
+        bottomNavigationBar: const GameplayBannerSpace(gameId: 'ludo'),
         appBar: AppBar(
           title: const Text('Ludo'),
           actions: [

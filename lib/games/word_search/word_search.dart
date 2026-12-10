@@ -65,7 +65,7 @@ class WordSearch extends Session with RewardedContinue {
     remaining = 30;
   }
 
-  int start = -1, hint = -1;
+  int start = -1;
   List<int> selected = [];
   double remaining = 180, flash = 0;
   void generate(Random rng) {
@@ -151,7 +151,6 @@ class WordSearch extends Session with RewardedContinue {
     final key = words.contains(word) ? word : reverse;
     if (words.contains(key) && !found.containsKey(key)) {
       found[key] = List.of(selected);
-      hint = -1;
       flash = .35;
       if (solved) result = 'All words found!';
     }
@@ -178,24 +177,12 @@ class WordSearch extends Session with RewardedContinue {
   String get detail =>
       words.map((w) => found.containsKey(w) ? '✓ $w' : w).join('   ');
   @override
-  List<(String, VoidCallback)> get actions => finished
-      ? []
-      : [
-          (
-            'Hint',
-            () {
-              hint =
-                  placed[words.firstWhere((w) => !found.containsKey(w))]!.first;
-            },
-          ),
-        ];
-  @override
   void draw(Canvas c, Size s) {
     grid(
       c,
       s,
       (i) {
-        if (selected.contains(i) || hint == i) return Colors.amber.shade300;
+        if (selected.contains(i)) return Colors.amber.shade300;
         int j = 0;
         for (final path in found.values) {
           if (path.contains(i)) {

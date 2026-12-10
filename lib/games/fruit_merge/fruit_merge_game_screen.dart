@@ -144,6 +144,8 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
     try {
       final earned = await DialogHelper.showRewardPrompt(
         context,
+        gameId: 'fruit_merge',
+        reason: 'crate_sweep',
         title: 'Sweep the crate?',
         message:
             'Watch an ad to remove all blueberries, cherries and apricots.',
@@ -216,7 +218,9 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
         if (!didPop) leave();
       },
       child: Scaffold(
-        bottomNavigationBar: game != null ? const GameplayBannerSpace() : null,
+        bottomNavigationBar: game != null
+            ? const GameplayBannerSpace(gameId: 'fruit_merge')
+            : null,
         backgroundColor: const Color(0xfff9f4e6),
         appBar: AppBar(
           title: const Text('Fruit Merge'),
@@ -380,6 +384,8 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
               textAlign: TextAlign.center,
             ),
             ContinueRewardButtons(
+              gameId: 'fruit_merge',
+              reason: 'continue_round',
               onReward: () {
                 continueGame();
               },

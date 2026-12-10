@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "724545657409",
+    "project_id": "gamenest-834",
+    "storage_bucket": "gamenest-834.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:724545657409:android:1daac5fe31c4b3219c44c0",
+        "android_client_info": {
+          "package_name": "com.karthik.gamenest"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "724545657409-27cten2t2j5419i3meh879pdnfufuoc6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.karthik.gamenest",
+            "certificate_hash": "2dbc20dab9506e1ff614a04639f81d5abf7ffb85"
+          }
+        },
+        {
+          "client_id": "724545657409-cc1hgjhcqeioih3ci4c55232snsn8f65.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBPyZp4yIlrQnfhyMNai2VIjYn94F-ZZT4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "724545657409-cc1hgjhcqeioih3ci4c55232snsn8f65.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

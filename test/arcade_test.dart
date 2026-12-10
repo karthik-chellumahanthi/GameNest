@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +28,18 @@ import 'package:game_nest/games/nonogram/nonogram.dart';
 import 'package:game_nest/games/checkers/checkers.dart';
 import 'package:game_nest/games/reversi/reversi.dart';
 import 'package:game_nest/games/sky_dash/sky_dash.dart';
+
+class _AlwaysDrop extends Fake implements Random {
+  @override
+  int nextInt(int max) => 0;
+}
+
+class _GuaranteedDropBricks extends Bricks {
+  _GuaranteedDropBricks(super.options, super.prefs);
+  @override
+  Random get random => _alwaysDrop;
+  final _alwaysDrop = _AlwaysDrop();
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -315,6 +328,30 @@ void main() {
     g.up(Offset.zero, Offset.zero);
     expect(g.canContinueAfterGameOver, isFalse);
   });
+  test('Brick Breaker caps heart spawns even when the first heart is missed', () {
+    final game = _GuaranteedDropBricks(defaults(brickSpec), prefs);
+    int breakBrick(Bricks game) {
+      final brick = game.bricks.firstWhere((b) => b.hp == 1);
+      game.balls
+        ..clear()
+        ..add(Ball(brick.base.center, Offset.zero));
+      game.tick(0);
+      return game.drops.single.$2;
+    }
+
+    expect(breakBrick(game), 3);
+    game.drops.clear();
+    expect(breakBrick(game), isNot(3));
+    game.level++;
+    game.buildLevel();
+    expect(breakBrick(game), isNot(3));
+    game.drops.clear();
+    game.result = 'Game over';
+    game.continueAfterGameOver();
+    expect(breakBrick(game), isNot(3));
+    expect(breakBrick(_GuaranteedDropBricks(defaults(brickSpec), prefs)), 3);
+  });
+
   test('Brick Breaker starts with one heart and can restore it once', () {
     final g = Bricks(defaults(brickSpec), prefs);
     expect(g.lives, 1);
@@ -421,6 +458,19 @@ void main() {
     g.undo();
     expect(g.moves, 1);
     expect(g.canPour(1, 0), true);
+    expect(g.actions.first.$1, TubeSort.rewardedUndoLabel);
+    expect(g.canUndo, isTrue);
+    g.actions.first.$2();
+    expect(g.moves, 0);
+    expect(g.canUndo, isFalse);
+    g.resetPuzzle();
+    expect(g.actions.first.$1, 'Undo (1)');
+    expect(g.moves, 0);
+    expect(g.pour(0, 2), 1);
+    expect(g.canUndo, isTrue);
+    g.undo();
+    expect(g.moves, 0);
+    g.pour(0, 2);
     g.addExtraTube();
     expect(g.tubeCount, 5);
     g.pour(1, 0);
@@ -848,6 +898,64 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('Brick Breaker repaints paddle drags and ball motion without rebuilding the board', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: ArcadeScreen(brickSpec)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Play'));
+    await tester.pump();
+    final board = find.byKey(const ValueKey('board_bricks'));
+    final paint = find.descendant(of: board, matching: find.byType(CustomPaint));
+    CustomPainter painter() => tester.widget<CustomPaint>(paint).painter!;
+    var paintsRequested = 0;
+    final initial = painter();
+    initial.addListener(() => paintsRequested++);
+    final gesture = await tester.startGesture(tester.getCenter(board));
+    await gesture.moveBy(const Offset(40, 0));
+    await tester.pump();
+    expect(painter(), same(initial));
+    expect(paintsRequested, greaterThan(0));
+    await gesture.up();
+    await tester.tap(board);
+    await tester.pump();
+    expect(find.text('Tap to launch'), findsNothing);
+    final launched = painter();
+    paintsRequested = 0;
+    launched.addListener(() => paintsRequested++);
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(painter(), same(launched));
+    expect(paintsRequested, greaterThan(0));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final daily in [colorSpec, wordSpec]) {
+    testWidgets('${daily.title} daily completion shows Task completed and Setup', (tester) async {
+      final spec = GameSpec(daily.id, daily.title, daily.emoji, daily.description,
+          daily.settings, (options, storage) {
+        if (daily == colorSpec) {
+          final game = ColorConnect({...options, 'Puzzle': 'Daily'}, storage);
+          game.paths = [for (final path in game.solution) List.of(path)];
+          game.check();
+          return game;
+        }
+        final game = WordSearch({...options, 'Clock': 'Daily'}, storage);
+        game.found.addAll(game.placed);
+        game.result = 'All words found!';
+        return game;
+      });
+      await tester.pumpWidget(MaterialApp(home: ArcadeScreen(spec)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Play'));
+      await tester.pumpAndSettle();
+      expect(find.text('Task completed'), findsOneWidget);
+      expect(find.text('Play again'), findsNothing);
+      expect(find.text('Play next'), findsNothing);
+      await tester.tap(find.text('Setup'));
+      await tester.pumpAndSettle();
+      expect(find.text('Play'), findsOneWidget);
+    });
+  }
+
   testWidgets('arcade setup screens do not ask for player names', (
     tester,
   ) async {
@@ -888,16 +996,15 @@ void main() {
       await tester.pump(const Duration(milliseconds: 20));
       expect(find.byTooltip('Pause'), findsOneWidget);
       final board = find.byKey(ValueKey('board_${spec.id}'));
+      if (const {'color_connect', 'word_search', 'sliding', 'nonogram'}.contains(spec.id)) {
+        expect(find.text('Hint'), findsNothing);
+      }
       if ([
-        'color_connect',
         'pipe_garden',
         'lamp_circuit',
         'gem_crush',
         'mines',
-        'nonogram',
-        'sliding',
         'solitaire',
-        'word_search',
       ].contains(spec.id)) {
         await tester.tap(find.widgetWithText(FilledButton, 'Hint'));
         await tester.pumpAndSettle();

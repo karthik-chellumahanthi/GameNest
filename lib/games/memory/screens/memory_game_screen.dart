@@ -102,7 +102,7 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
       onPause: controller.delay.pause,
       onResume: controller.delay.resume,
       child: Scaffold(
-        bottomNavigationBar: const GameplayBannerSpace(),
+        bottomNavigationBar: const GameplayBannerSpace(gameId: 'memory'),
         appBar: AppBar(
           title: const Text('Memory Game'),
           leading: const BackButton(),

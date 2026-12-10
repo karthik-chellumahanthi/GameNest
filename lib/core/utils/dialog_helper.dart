@@ -2,9 +2,11 @@ import 'dart:async';
 
 import '../widgets/gameplay_banner_space.dart';
 import 'package:flutter/material.dart';
+import '../../services/account_service.dart';
 import '../../services/ad_service.dart';
 import '../../services/coin_wallet.dart';
 import '../../screens/store_screen.dart';
+import 'connectivity_helper.dart';
 
 /// Helper class for common dialog operations
 class DialogHelper {
@@ -38,6 +40,8 @@ class DialogHelper {
     BuildContext context, {
     bool preserveBanner = true,
     String? initialChoice,
+    String gameId = 'unknown',
+    String reason = 'reward',
     String title = 'Get a hint',
     String message = 'Watch an ad to unlock a hint.',
   }) async {
@@ -47,13 +51,14 @@ class DialogHelper {
       final wallet = CoinWallet.instance;
       await wallet.load();
       var unavailable = false;
-      while (context.mounted) {
-        final choice =
-            initialChoice ??
-            await showGameplayDialog<String>(
-              preserveBanner: preserveBanner,
-              context: context,
-              builder: (dialog) => AlertDialog(
+      while (true) {
+        if (!context.mounted) return false;
+        String? choice = initialChoice;
+        choice ??= await showGameplayDialog<String>(
+          preserveBanner: preserveBanner,
+          gameId: gameId,
+          context: context,
+          builder: (dialog) => AlertDialog(
                 title: Text(unavailable ? 'No ad available' : title),
                 content: Text(
                   unavailable
@@ -84,24 +89,80 @@ class DialogHelper {
             );
         initialChoice = null;
         if (choice == null || !context.mounted) return false;
+        if (!await _requireInternet(context, preserveBanner) || !context.mounted) {
+          return false;
+        }
         if (choice == 'ad') {
           if (await _watchRewardedAd(context, preserveBanner: preserveBanner)) {
             return true;
           }
           if (!context.mounted) return false;
+          if (!await _requireInternet(context, preserveBanner) ||
+              !context.mounted) {
+            return false;
+          }
           unavailable = true;
           continue;
         }
-        if (await wallet.spendRewardCoins()) return true;
-        if (context.mounted)
-          await Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => const StoreScreen(openAtCoins: true),
+        final outcome = await wallet.spendCoins(
+          gameId: gameId,
+          reason: reason,
+        );
+        if (outcome.succeeded) return true;
+        if (!context.mounted) return false;
+
+        if (outcome.status == CoinSpendStatus.offline) {
+          await showGameplayDialog<void>(
+            context: context,
+            preserveBanner: preserveBanner,
+            builder: (dialog) => AlertDialog(
+              title: const Text('Internet connection needed'),
+              content: Text(
+                outcome.message ?? 'Connect to the internet to spend coins.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialog),
+                  child: const Text('OK'),
+                ),
+              ],
             ),
           );
+          return false;
+        }
+
+        if (outcome.status == CoinSpendStatus.pendingDeletion ||
+            outcome.status == CoinSpendStatus.error) {
+          await showGameplayDialog<void>(
+            context: context,
+            preserveBanner: preserveBanner,
+            builder: (dialog) => AlertDialog(
+              title: Text(
+                outcome.status == CoinSpendStatus.pendingDeletion
+                    ? 'Account deletion pending'
+                    : 'Could not spend coins',
+              ),
+              content: Text(
+                outcome.message ?? 'Please try again when ready.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialog),
+                  child: const Text('OK'),
+                ),
+              ],
+            ),
+          );
+          return false;
+        }
+
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => const StoreScreen(openAtCoins: true),
+          ),
+        );
         return false;
       }
-      return false;
     } finally {
       _rewardOpen = false;
     }
@@ -154,6 +215,32 @@ class DialogHelper {
   }
 
   static bool _rewardOpen = false;
+
+  static Future<bool> _requireInternet(
+    BuildContext context,
+    bool preserveBanner,
+  ) async {
+    final online = await ConnectivityHelper.hasInternet();
+    if (!context.mounted) return false;
+    if (online) return true;
+    await showGameplayDialog<void>(
+      context: context,
+      preserveBanner: preserveBanner,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Internet connection needed'),
+        content: const Text(
+          'Connect to Wi-Fi or mobile data, then try again to watch an ad or spend coins.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+    return false;
+  }
 
   /// Show exit game confirmation dialog
   /// Returns true if user confirms exit, false otherwise
@@ -213,15 +300,25 @@ class ContinueRewardButtons extends StatelessWidget {
     super.key,
     required this.onReward,
     this.adStyle,
+    this.gameId = 'unknown',
+    this.reason = 'continue_round',
   });
   final VoidCallback onReward;
   final ButtonStyle? adStyle;
+  final String gameId;
+  final String reason;
   @override
   Widget build(BuildContext context) {
     Future<void> choose(String choice) async {
-      if (await DialogHelper.showRewardPrompt(context, initialChoice: choice) &&
-          context.mounted)
+      if (await DialogHelper.showRewardPrompt(
+            context,
+            initialChoice: choice,
+            gameId: gameId,
+            reason: reason,
+          ) &&
+          context.mounted) {
         onReward();
+      }
     }
 
     return Wrap(

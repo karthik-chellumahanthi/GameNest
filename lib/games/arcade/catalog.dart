@@ -15,6 +15,7 @@ import '../connect_four/connect_four.dart';
 import '../mines/mines.dart';
 import '../sliding/sliding.dart';
 import '../bricks/bricks.dart';
+import '../bubble_blast/bubble_blast.dart';
 import '../color_connect/color_connect.dart';
 import '../tower/tower.dart';
 import '../word_search/word_search.dart';
@@ -57,4 +58,5 @@ const arcadeGames = <GameSpec>[
   checkersSpec,
   reversiSpec,
   skyDashSpec,
+  bubbleBlastSpec,
 ];

@@ -12,6 +12,16 @@ class BoardExample {
 }
 
 const gameGuides = <String, GameGuide>{
+  'bubble_blast': GameGuide(
+    'Clear all attached bubbles before they touch the dashed danger line.',
+    [('Choose a mode', 'Classic has 30 levels. In Endless, clearing a wave brings in a fresh formation and keeps your score. Keep going to beat your best.'),
+     ('Aim and release', 'Drag to aim. Bounce shots off either wall. The small bubble beside the launcher is next.'),
+     ('Pop and drop', 'Join three matching bubbles to pop them. Groups left hanging fall for extra points.'),
+     ('Watch the line', 'Every shot lowers the board. Once per attempt, watch an ad or spend five coins to clear two rows of breathing room.')],
+    [BoardExample('Bank shot', [['', '🟡', ''], ['', '↖', '│'], ['', '↗', '│']], 'Bounce off the wall to reach around a cluster.'),
+     BoardExample('Cut the support', [['🔴', '🔴', '🔴'], ['', '🟡', ''], ['', '🔵', '']], 'Pop the red connection and both hanging bubbles drop.'),
+     BoardExample('Danger line', [['', '🔵', ''], ['', '↓', ''], ['━', '━', '━']], 'An attached bubble touching the line ends the attempt.')],
+  ),
   'memory': GameGuide(
     'Find more matching emoji pairs than your opponent on the sixteen-card board.',
     [
@@ -339,7 +349,7 @@ const gameGuides = <String, GameGuide>{
       ),
       (
         'Try a picture',
-        'In Picture mode, use Preview to check which pieces belong together. During setup, tap Choose gallery picture and select Watch ad to open your gallery. Hint helps with the route and Undo reverses a move. Aim for fewer moves and a shorter time.',
+        'In Picture mode, use Preview to check which pieces belong together. During setup, tap Choose gallery picture and select Watch ad to open your gallery. Undo reverses your last move. Aim for fewer moves and a shorter time.',
       ),
     ],
     [
@@ -446,7 +456,7 @@ const gameGuides = <String, GameGuide>{
     ),
     (
       'Choose a challenge',
-      'Pick a difficulty and collection. Relax lets you search at your own pace. Challenge runs against the clock. Daily gives you a dated puzzle. Hint points you toward a starting letter. If time runs out in Challenge, Watch ad to continue gives you 30 more seconds once per puzzle. Found words stay highlighted.',
+      'Pick a difficulty and collection. Relax lets you search at your own pace. Challenge runs against the clock. Daily gives you a dated puzzle. If time runs out in Challenge, Watch ad to continue gives you 30 more seconds once per puzzle. Found words stay highlighted.',
     ),
   ]),
   'boxes': GameGuide(
@@ -819,7 +829,7 @@ const gameGuides = <String, GameGuide>{
       ),
       (
         'Use tools wisely',
-        'Tap Undo to take back a pour. Tap +1 Tube and choose Watch ad to add one empty tube per attempt. To start the same puzzle again, tap Reset and confirm.',
+        'Use your one free Undo to take back a pour. Each additional Undo costs 5 coins or one rewarded ad. Reset restores your free Undo. Tap +1 Tube and choose Watch ad to add one empty tube per attempt. To start the same puzzle again, tap Reset and confirm.',
       ),
     ],
   ),

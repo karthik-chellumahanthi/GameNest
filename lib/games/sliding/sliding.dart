@@ -35,7 +35,7 @@ class Sliding extends Session {
   late List<int> tiles;
   final trail = <int>[], undo = <int>[];
   bool preview = false;
-  int moves = 0, hint = -1;
+  int moves = 0;
   double time = 0;
   Offset? _pressOrigin;
   int? _pressCell;
@@ -56,7 +56,6 @@ class Sliding extends Session {
     } else {
       trail.add(old);
     }
-    hint = -1;
   }
 
   void play(int i) {
@@ -150,12 +149,6 @@ class Sliding extends Session {
   List<(String, VoidCallback)> get actions => finished
       ? []
       : [
-          (
-            'Hint',
-            () {
-              if (trail.isNotEmpty) hint = trail.last;
-            },
-          ),
           if (undo.isNotEmpty)
             (
               'Undo',
@@ -217,15 +210,7 @@ class Sliding extends Session {
         );
         caption(c, dest, '$n', Colors.white);
       }
-      if (i == hint) {
-        c.drawRect(
-          dest.deflate(2),
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 4
-            ..color = Colors.amber,
-        );
-      }
+
     }
   }
 }

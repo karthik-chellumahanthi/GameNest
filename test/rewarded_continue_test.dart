@@ -40,6 +40,34 @@ void main() {
     prefs = await SharedPreferences.getInstance();
   });
 
+  for (final height in [568.0, 844.0]) {
+    testWidgets('Sudoku gameplay fits without scrolling at height $height', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(360, height);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final game = SudokuController()..initGame(difficulty: 'Easy');
+      addTearDown(game.dispose);
+      game.stopTimer();
+      for (final state in ['playing', 'lost', 'won']) {
+        game.gameOver = state != 'playing';
+        game.levelComplete = state == 'won';
+        await tester.pumpWidget(ChangeNotifierProvider.value(
+          value: game,
+          child: MaterialApp(home: SudokuGameScreenGame(key: ValueKey(state))),
+        ));
+        expect(find.byType(Scrollable), findsNothing);
+        final control = find.text(state == 'playing' ? 'Restart' : 'Retry');
+        final before = tester.getRect(control);
+        expect(before.bottom, lessThan(height - 116));
+        await tester.dragFrom(const Offset(180, 220), const Offset(0, -90));
+        await tester.pump();
+        expect(tester.getRect(control), before);
+        expect(tester.takeException(), isNull);
+      }
+    });
+  }
+
   void redeem(RewardedContinue game) {
     expect(game.canContinueAfterGameOver, isTrue);
     game.continueAfterGameOver();

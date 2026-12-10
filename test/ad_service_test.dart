@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:game_nest/core/utils/connectivity_helper.dart';
 import 'package:game_nest/core/utils/dialog_helper.dart';
 import 'package:game_nest/core/widgets/game_lifecycle.dart';
 import 'package:game_nest/core/widgets/gameplay_banner_space.dart';
@@ -8,7 +9,12 @@ import 'package:game_nest/services/coin_wallet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  setUp(() {
+    ConnectivityHelper.debugHasInternetOverride = () async => true;
+  });
+
   tearDown(() {
+    ConnectivityHelper.debugHasInternetOverride = null;
     AdService.instance.resetForTest();
   });
 

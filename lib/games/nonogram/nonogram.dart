@@ -12,6 +12,7 @@ const nonogramSpec = GameSpec(
     'Mode': ['3 Lives', 'Free Logic'],
   },
   Nonogram.new,
+  iconAsset: 'assets/arcade/nonogram_icon.webp',
 );
 
 enum _CellMark { blank, filled, crossed }
@@ -28,8 +29,14 @@ class Nonogram extends Session with RewardedContinue {
     replay();
   }
 
-  static const double _clueFrac = 0.28;
-  static const double _pad = 0.02;
+  // All dimensions are measured in grid cells.
+  static const _padding = 0.12;
+  late double _left, _top;
+  double get _width => _left + _size + _padding;
+  double get _height => _top + _size + _padding;
+  double get _font => min(0.42, _size * 0.045);
+  @override
+  double get aspect => _width / _height;
 
   static const Map<int, List<_PuzzleDef>> _library = {
     5: [
@@ -193,7 +200,6 @@ class Nonogram extends Session with RewardedContinue {
   @override
   List<(String, VoidCallback)> get actions => [
         (_crossTool ? 'Mark ×' : 'Fill ■', toggleTool),
-        ('Hint', giveHint),
         ('Clear', _clearBoard),
       ];
 
@@ -284,6 +290,20 @@ class Nonogram extends Session with RewardedContinue {
     _colClues = List.generate(_size, (c) {
       return _runsOf([for (int r = 0; r < _size; r++) _solution[r * _size + c]]);
     });
+    final measure = TextPainter(textDirection: TextDirection.ltr);
+    double widest = 0;
+    for (final clues in _rowClues) {
+      measure.text = TextSpan(
+        text: clues.join(' '),
+        style: TextStyle(fontSize: 100 * _font, fontWeight: FontWeight.w700),
+      );
+      measure.layout();
+      widest = max(widest, measure.width / 100);
+    }
+    measure.dispose();
+    _left = widest + 3 * _padding;
+    _top = _colClues.map((clues) => clues.length).reduce(max) *
+        _font * 1.3 + 3 * _padding;
   }
 
   List<int> _runsOf(List<bool> line) {
@@ -322,20 +342,6 @@ class Nonogram extends Session with RewardedContinue {
       if (a[i] != b[i]) return false;
     }
     return true;
-  }
-
-  void giveHint() {
-    if (finished) return;
-    final candidates = <int>[];
-    for (int i = 0; i < _solution.length; i++) {
-      if (_solution[i] && _marks[i] != _CellMark.filled) {
-        candidates.add(i);
-      }
-    }
-    if (candidates.isEmpty) return;
-    final pick = candidates[random.nextInt(candidates.length)];
-    _marks[pick] = _CellMark.filled;
-    _checkSolved();
   }
 
   /// Applies fill or cross action on grid cell [idx].
@@ -393,8 +399,8 @@ class Nonogram extends Session with RewardedContinue {
   }
 
   int? _hitGrid(Offset p) {
-    final gx = (p.dx - _clueFrac) / (1.0 - _clueFrac - _pad);
-    final gy = (p.dy - _clueFrac) / (1.0 - _clueFrac - _pad);
+    final gx = (p.dx * _width - _left) / _size;
+    final gy = (p.dy * _height - _top) / _size;
     if (gx < 0 || gx >= 1 || gy < 0 || gy >= 1) return null;
     final c = (gx * _size).floor().clamp(0, _size - 1);
     final r = (gy * _size).floor().clamp(0, _size - 1);
@@ -476,28 +482,29 @@ class Nonogram extends Session with RewardedContinue {
   void draw(Canvas c, Size s) {
     c.drawRect(Offset.zero & s, Paint()..color = const Color(0xFF0F172A));
 
-    final clueEdge = _clueFrac * s.width;
-    final boardSpan = (1.0 - _clueFrac - _pad) * s.width;
-    final cellSpan = boardSpan / _size;
+    final cellSpan = s.width / _width;
+    final left = _left * cellSpan, top = _top * cellSpan;
+    final pad = _padding * cellSpan;
+    final boardSpan = cellSpan * _size;
 
     // Clue headers backdrop
     c.drawRRect(
       RRect.fromRectAndRadius(
-        Rect.fromLTWH(_pad * s.width * 0.5, clueEdge, clueEdge - _pad * s.width, boardSpan),
+        Rect.fromLTWH(pad, top, left - pad, boardSpan),
         Radius.circular(s.width * 0.015),
       ),
       Paint()..color = const Color(0xFF1E293B),
     );
     c.drawRRect(
       RRect.fromRectAndRadius(
-        Rect.fromLTWH(clueEdge, _pad * s.height * 0.5, boardSpan, clueEdge - _pad * s.height),
+        Rect.fromLTWH(left, pad, boardSpan, top - pad),
         Radius.circular(s.width * 0.015),
       ),
       Paint()..color = const Color(0xFF1E293B),
     );
 
     // Draw row clues
-    final clueFont = min(cellSpan * 0.42, s.width * 0.036);
+    final clueFont = cellSpan * _font;
     for (int r = 0; r < _size; r++) {
       final satisfied = _isRowSatisfied(r);
       final text = _rowClues[r].join(' ');
@@ -512,17 +519,17 @@ class Nonogram extends Session with RewardedContinue {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      final centerY = clueEdge + (r + 0.5) * cellSpan;
-      tp.paint(c, Offset(clueEdge - tp.width - s.width * 0.014, centerY - tp.height / 2));
+      final centerY = top + (r + 0.5) * cellSpan;
+      tp.paint(c, Offset(left - tp.width - pad, centerY - tp.height / 2));
     }
 
     // Draw column clues vertically stacked
     for (int col = 0; col < _size; col++) {
       final satisfied = _isColSatisfied(col);
       final clues = _colClues[col];
-      final step = min(clueFont * 1.15, (clueEdge - s.height * 0.03) / clues.length);
-      final startY = clueEdge - clues.length * step - s.height * 0.008;
-      final centerX = clueEdge + (col + 0.5) * cellSpan;
+      final step = clueFont * 1.3;
+      final startY = top - clues.length * step - pad;
+      final centerX = left + (col + 0.5) * cellSpan;
       for (int k = 0; k < clues.length; k++) {
         final tp = TextPainter(
           text: TextSpan(
@@ -540,7 +547,7 @@ class Nonogram extends Session with RewardedContinue {
     }
 
     // Draw grid background
-    final gridRect = Rect.fromLTWH(clueEdge, clueEdge, boardSpan, boardSpan);
+    final gridRect = Rect.fromLTWH(left, top, boardSpan, boardSpan);
     c.drawRect(gridRect, Paint()..color = const Color(0xFF172133));
 
     // Draw cells
@@ -548,8 +555,8 @@ class Nonogram extends Session with RewardedContinue {
       for (int col = 0; col < _size; col++) {
         final idx = r * _size + col;
         final rect = Rect.fromLTWH(
-          clueEdge + col * cellSpan,
-          clueEdge + r * cellSpan,
+          left + col * cellSpan,
+          top + r * cellSpan,
           cellSpan,
           cellSpan,
         );
@@ -593,10 +600,10 @@ class Nonogram extends Session with RewardedContinue {
     for (int i = 0; i <= _size; i++) {
       final isMajor = i == 0 || i == _size || (_size >= 8 && i == (_size == 10 ? 5 : 4));
       final p = isMajor ? thick : thin;
-      final x = clueEdge + i * cellSpan;
-      final y = clueEdge + i * cellSpan;
-      c.drawLine(Offset(x, clueEdge), Offset(x, clueEdge + boardSpan), p);
-      c.drawLine(Offset(clueEdge, y), Offset(clueEdge + boardSpan, y), p);
+      final x = left + i * cellSpan;
+      final y = top + i * cellSpan;
+      c.drawLine(Offset(x, top), Offset(x, top + boardSpan), p);
+      c.drawLine(Offset(left, y), Offset(left + boardSpan, y), p);
     }
   }
 }

@@ -19,7 +19,9 @@ class PipeGarden extends LevelSession {
     reset();
   }
   @override
-  int get columns => 4 + level ~/ 5;
+  int get levelCount => levels.length;
+  @override
+  int get columns => 4 + (level ~/ 5).clamp(0, 2);
   late List<int> pipes;
   final wet = <int>{};
   bool leaking = false;

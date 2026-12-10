@@ -12,9 +12,11 @@ import '../../services/ad_service.dart';
 import 'session.dart';
 import 'level_session.dart';
 import '../sliding/sliding.dart';
+import '../tube_sort/tube_sort.dart';
 import '../jump_garden/jump_garden.dart';
 import '../color_connect/color_connect.dart';
 import '../bricks/bricks.dart';
+import '../bubble_blast/bubble_blast.dart';
 import '../connect_four/connect_four.dart';
 import '../lamp_circuit/lamp_circuit.dart';
 import '../mines/mines.dart';
@@ -37,6 +39,7 @@ class _ArcadeState extends State<ArcadeScreen>
     for (final e in widget.spec.settings.entries) e.key: e.value.first,
   };
   late final Ticker ticker;
+  final brickRepaint = ValueNotifier<int>(0);
   Duration? previous;
   Session? game;
   List<String> activeControls = const [];
@@ -95,6 +98,16 @@ class _ArcadeState extends State<ArcadeScreen>
     previous = time;
     if (last == null || paused || game == null || game!.finished) return;
     final session = game!;
+    if (session is Bricks) {
+      (int, int, int, String, String) hud() =>
+          (session.level, session.score, session.lives, session.detail, session.result);
+      final before = hud();
+      session.tick((time - last).inMicroseconds / 1e6);
+      syncTicker();
+      brickRepaint.value++;
+      if (before != hud()) setState(() {});
+      return;
+    }
     final before = (session.status, session.detail, session.result);
     final animate = session.continuous;
     session.tick((time - last).inMicroseconds / 1e6);
@@ -176,6 +189,7 @@ class _ArcadeState extends State<ArcadeScreen>
   @override
   void dispose() {
     ticker.dispose();
+    brickRepaint.dispose();
     transform.dispose();
     photo?.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -189,6 +203,8 @@ class _ArcadeState extends State<ArcadeScreen>
       final accepted = await DialogHelper.showRewardPrompt(
         context,
         preserveBanner: false,
+        gameId: widget.spec.id,
+        reason: 'gallery_picture',
         title: 'Choose a gallery picture',
         message: 'Watch an ad to choose a picture from your gallery.',
       );
@@ -249,6 +265,8 @@ class _ArcadeState extends State<ArcadeScreen>
           widget.spec.description,
           style: Theme.of(context).textTheme.titleMedium,
         ),
+        if (widget.spec == bubbleBlastSpec && prefs != null && setup['Mode'] != 'Endless')
+          Text('Highest unlocked: Level ${1 + LevelSession.highestUnlocked(prefs!, 'bubble_blast', BubbleBlast.openings.length)}'),
         for (final e in widget.spec.settings.entries) ...[
           const SizedBox(height: 12),
           Text(e.key),
@@ -327,7 +345,14 @@ class _ArcadeState extends State<ArcadeScreen>
               enabled: !g.screenSwipe && !paused && !g.finished,
               session: g,
               norm: norm,
-              child: CustomPaint(size: Size.infinite, painter: _Board(g)),
+              child: g is Bricks
+                  ? RepaintBoundary(
+                      child: CustomPaint(
+                        size: Size.infinite,
+                        painter: _Board(g, repaint: brickRepaint),
+                      ),
+                    )
+                  : CustomPaint(size: Size.infinite, painter: _Board(g)),
             ),
           );
           return g.zoom
@@ -362,8 +387,9 @@ class _ArcadeState extends State<ArcadeScreen>
       for (final (label, run) in actions)
         if (!showingResult || (game is NumberMerge && label == 'Undo'))
           label: switch (label) {
+            'Undo (1)' || TubeSort.rewardedUndoLabel when game is TubeSort && !game.canUndo => null,
             'Hint' when !game.canOfferHint => null,
-            'Hint' || '+1 Tube' || 'Restart' || 'Reset' || 'Clear' || 'New deal' =>
+            TubeSort.rewardedUndoLabel || 'Hint' || '+1 Tube' || 'Restart' || 'Reset' || 'Clear' || 'New deal' =>
               () => _confirmAction(game, label, run),
             _ => () => setState(run),
           },
@@ -435,11 +461,11 @@ class _ArcadeState extends State<ArcadeScreen>
                         children: [
                           for (final MapEntry(key: label, value: run)
                               in toolbar)
-                            if (label == 'Undo' || label == 'Hint')
+                            if (label.startsWith('Undo') || label == 'Hint')
                               FilledButton.tonalIcon(
                                 onPressed: run,
                                 icon: Icon(
-                                  label == 'Undo'
+                                  label.startsWith('Undo')
                                       ? Icons.undo
                                       : Icons.lightbulb_outline,
                                 ),
@@ -544,6 +570,11 @@ class _ArcadeState extends State<ArcadeScreen>
   }
 
   Widget resultPanel(Session game, List<(String, VoidCallback)> actions) {
+    final dailyCompleted = switch (game) {
+      WordSearch g => g.options['Clock'] == 'Daily' && g.solved,
+      ColorConnect g => g.options['Puzzle'] == 'Daily' && g.finished,
+      _ => false,
+    };
     final VoidCallback? continueGame = switch (game) {
       Snake snake when snake.canContinueAfterGameOver =>
         snake.continueAfterGameOver,
@@ -570,17 +601,19 @@ class _ArcadeState extends State<ArcadeScreen>
           () => setState(() => game.select(game.level + 1)),
         ));
       }
-      choices.add((
-        'Play again',
-        () => setState(() => game.select(game.level)),
-      ));
-      if (canAdvance && !game.levelComplete) {
+      if (game is! BubbleBlast || !canAdvance || !game.levelComplete) {
+        choices.add((
+          'Play again',
+          () => setState(() => game.select(game.level)),
+        ));
+      }
+      if (canAdvance && !game.levelComplete && game is! BubbleBlast) {
         choices.add((
           'Next level',
           () => setState(() => game.select(game.level + 1)),
         ));
       }
-      if (game.level > 0) {
+      if (game.level > 0 && game is! BubbleBlast) {
         choices.add((
           'Previous',
           () => setState(() => game.select(game.level - 1)),
@@ -592,7 +625,7 @@ class _ArcadeState extends State<ArcadeScreen>
           choices.add((label, () => setState(run)));
         }
       }
-      if (game.finished) {
+      if (game.finished && !dailyCompleted) {
         final replayLabel = switch (game) {
           WordSearch wordSearch when wordSearch.solved => 'Play next',
           LampCircuit() => 'Play next',
@@ -644,7 +677,10 @@ class _ArcadeState extends State<ArcadeScreen>
                     Text(game.continueDescription, textAlign: TextAlign.center),
                     const SizedBox(height: 8),
                   ],
-                  ContinueRewardButtons(onReward: () {
+                  ContinueRewardButtons(
+                    gameId: widget.spec.id,
+                    reason: 'continue_round',
+                    onReward: () {
  
  _grantAdReward(() {
                       pointer = null;
@@ -659,6 +695,11 @@ class _ArcadeState extends State<ArcadeScreen>
                   spacing: 8,
                   runSpacing: 6,
                   children: [
+                    if (dailyCompleted)
+                      const Chip(
+                        avatar: Icon(Icons.check_circle_outline),
+                        label: Text('Task completed'),
+                      ),
                     FilledButton(
                       style: buttonStyle,
                       onPressed: choices.first.$2,
@@ -696,13 +737,23 @@ class _ArcadeState extends State<ArcadeScreen>
               if (pointer != null) return;
               pointer = e.pointer;
               origin = norm(e.localPosition);
-              setState(() => session.down(origin!));
+              if (session is Bricks) {
+                session.down(origin!);
+                brickRepaint.value++;
+              } else {
+                setState(() => session.down(origin!));
+              }
             },
       onPointerMove: !active
           ? null
           : (e) {
               if (pointer == e.pointer && origin != null) {
-                setState(() => session.drag(norm(e.localPosition)));
+                if (session is Bricks) {
+                  session.drag(norm(e.localPosition));
+                  brickRepaint.value++;
+                } else {
+                  setState(() => session.drag(norm(e.localPosition)));
+                }
               }
             },
       onPointerCancel: !active
@@ -750,12 +801,25 @@ class _ArcadeState extends State<ArcadeScreen>
     if (!mounted) return;
     final dialogContext = context;
     if (!dialogContext.mounted) return;
-    final rewarded = label == 'Hint' || label == '+1 Tube';
+    final paidUndo = label == TubeSort.rewardedUndoLabel;
+    final rewarded = paidUndo || label == 'Hint' || label == '+1 Tube';
     final decision = rewarded
         ? DialogHelper.showRewardPrompt(
             dialogContext,
-            title: label == '+1 Tube' ? 'Add an extra tube?' : 'Get a hint',
-            message: label == '+1 Tube'
+            gameId: widget.spec.id,
+            reason: paidUndo
+                ? 'undo_pour'
+                : label == '+1 Tube'
+                ? 'extra_tube'
+                : 'hint',
+            title: paidUndo
+                ? 'Undo the last pour?'
+                : label == '+1 Tube'
+                ? 'Add an extra tube?'
+                : 'Get a hint',
+            message: paidUndo
+                ? 'Watch an ad or spend 5 coins to undo one pour.'
+                : label == '+1 Tube'
                 ? 'Watch an ad to add one empty tube to this puzzle.'
                 : session is Mines
                 ? 'Watch an ad to reveal a safe square.'
@@ -805,7 +869,9 @@ class _ArcadeState extends State<ArcadeScreen>
         if (!didPop) exit();
       },
       child: Scaffold(
-        bottomNavigationBar: (g != null) ? const GameplayBannerSpace() : null,
+        bottomNavigationBar: (g != null)
+            ? GameplayBannerSpace(gameId: widget.spec.id)
+            : null,
         appBar: AppBar(
           title: Text(widget.spec.title),
           leading: BackButton(onPressed: exit),
@@ -860,7 +926,7 @@ class _ArcadeState extends State<ArcadeScreen>
 }
 
 class _Board extends CustomPainter {
-  _Board(this.game);
+  _Board(this.game, {super.repaint});
   final Session game;
   @override
   void paint(Canvas canvas, Size size) {

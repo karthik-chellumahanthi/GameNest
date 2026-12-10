@@ -124,28 +124,10 @@ class ColorConnect extends Session {
     }
   }
 
-  void hint() {
-    final index = Iterable<int>.generate(
-      paths.length,
-    ).firstWhere((i) => !_matches(i), orElse: () => -1);
-    if (index < 0) return;
-    final cells = solution[index].toSet();
-    for (int j = 0; j < paths.length; j++) {
-      if (paths[j].any(cells.contains)) paths[j] = [];
-    }
-    paths[index] = List.of(solution[index]);
-    moves++;
-    check();
-  }
-
-  bool _matches(int i) =>
-      paths[i].length == solution[i].length &&
-      solution[i].every(paths[i].contains);
   @override
   List<(String, VoidCallback)> get actions => finished
       ? []
       : [
-          ('Hint', hint),
           (
             'Clear',
             () {
