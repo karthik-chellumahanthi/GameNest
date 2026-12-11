@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/account_service.dart';
 
 /// Launches the 3-screen serious account deletion flow. Returns true if the
-/// 48-hour deletion cooldown was initiated.
+/// account was permanently deleted.
 Future<bool> launchAccountDeletionFlow(BuildContext context) async {
   final result = await Navigator.of(context).push<bool>(
     MaterialPageRoute<bool>(
@@ -205,7 +205,7 @@ class _DeletionTypeWordStepScreenState
 }
 
 /// Step 3 of 3: Final permanent-loss acknowledgement + Google Play subscription
-/// reminder + 48-hour recovery window notice.
+/// reminder before immediate permanent deletion.
 class DeletionPermanentNoticeStepScreen extends StatefulWidget {
   const DeletionPermanentNoticeStepScreen({super.key});
 
@@ -270,7 +270,7 @@ class _DeletionPermanentNoticeStepScreenState
                       ),
                       const SizedBox(height: 10),
                       Text(
-                        'After permanent deletion completes, all Ad-Free Passes, Google Play purchases synced to this account, Virtual Coins, and your 10-digit Account ID will be lost permanently and cannot be restored.',
+                        'Deleting your account immediately and permanently removes all Ad-Free Passes, Google Play purchases synced to this account, Virtual Coins, and your 10-digit Account ID. This action cannot be undone or recovered.',
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: colors.onErrorContainer,
                         ),
@@ -286,12 +286,12 @@ class _DeletionPermanentNoticeStepScreenState
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '48-Hour Recovery Period',
+                          'Immediate Permanent Deletion',
                           style: theme.textTheme.titleMedium,
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'Once you confirm below, your account enters a 48-hour cooldown period before permanent deletion runs. You can return to Profile within 48 hours and tap Recover Account to cancel deletion.',
+                          'Once you confirm below, your account is permanently deleted right away. All saved purchases, passes, and Virtual Coins are wiped immediately and cannot be restored.',
                         ),
                         const Divider(height: 24),
                         Text(
@@ -328,7 +328,7 @@ class _DeletionPermanentNoticeStepScreenState
                           height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Text('Confirm Deletion (Start 48-Hour Cooldown)'),
+                      : const Text('Delete Account Permanently'),
                 ),
                 const SizedBox(height: 10),
                 OutlinedButton(

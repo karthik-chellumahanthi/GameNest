@@ -10,27 +10,34 @@ Widget buildGameplayDialogBackdrop({
   required BuildContext dialogContext,
   required Widget child,
   bool barrierDismissible = true,
+  String? gameId,
 }) {
-  return Padding(
-    padding: EdgeInsets.only(
-      bottom:
-          _bannerSlotHeight +
-          _bannerGap +
-          MediaQuery.paddingOf(dialogContext).bottom,
-    ),
-    child: Stack(
-      fit: StackFit.expand,
-      children: [
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: barrierDismissible
-              ? () => Navigator.of(dialogContext).maybePop()
-              : null,
-          child: const ColoredBox(color: Colors.black54),
+  final ads = AdService.instance;
+  return ListenableBuilder(
+    listenable: Listenable.merge([ads.bannersEnabled, ads.passRevision]),
+    builder: (context, _) {
+      final hasBanner = ads.isBannerEnabledForGame(gameId);
+      return Padding(
+        padding: EdgeInsets.only(
+          bottom: hasBanner
+              ? _bannerSlotHeight + _bannerGap + MediaQuery.paddingOf(context).bottom
+              : 0,
         ),
-        child,
-      ],
-    ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: barrierDismissible
+                  ? () => Navigator.of(dialogContext).maybePop()
+                  : null,
+              child: const ColoredBox(color: Colors.black54),
+            ),
+            SafeArea(bottom: !hasBanner, child: child),
+          ],
+        ),
+      );
+    },
   );
 }
 
@@ -43,15 +50,15 @@ Future<T?> showGameplayDialog<T>({
   bool preserveBanner = true,
   String? gameId,
 }) {
-  final maskBanner =
-      preserveBanner && AdService.instance.isBannerEnabledForGame(gameId);
   return showDialog<T>(
     context: context,
-    barrierColor: maskBanner ? Colors.transparent : null,
+    useSafeArea: !preserveBanner,
+    barrierColor: preserveBanner ? Colors.transparent : null,
     barrierDismissible: barrierDismissible,
-    builder: maskBanner
+    builder: preserveBanner
         ? (dialogContext) => buildGameplayDialogBackdrop(
             dialogContext: dialogContext,
+            gameId: gameId,
             barrierDismissible: barrierDismissible,
             child: Builder(builder: builder),
           )

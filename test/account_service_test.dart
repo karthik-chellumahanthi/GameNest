@@ -14,7 +14,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 UserAccountProfile _sampleProfile({
   int coinBalance = 25,
   AdFreePassState pass = AdFreePassState.empty,
-  AccountDeletionState deletion = AccountDeletionState.none,
 }) {
   return UserAccountProfile(
     uid: 'uid_test_1',
@@ -26,7 +25,6 @@ UserAccountProfile _sampleProfile({
     totalCoinsPurchased: 100,
     totalCoinsSpent: 75,
     adFreePass: pass,
-    deletion: deletion,
   );
 }
 
@@ -44,6 +42,26 @@ void main() {
     AccountService.instance.resetForTest();
     AdService.instance.resetForTest();
     CoinWallet.instance.resetForTest();
+  });
+
+  test('lost debit response retries one durable transaction and the next reward uses a fresh ID', () async {
+    final service = AccountService.instance;
+    service.setStateForTest(AccountSnapshot(signedInUid: 'uid_test_1', profile: _sampleProfile()));
+    final ledger = <String>{};
+    final ids = <String>[];
+    service.debugDebitTransport = (payload) async {
+      final id = payload['requestId'] as String;
+      ids.add(id);
+      final fresh = ledger.add(id);
+      if (ids.length == 1) throw StateError('Response lost after commit');
+      return {'balanceAfter': 25 - ledger.length * 5, 'deduplicated': !fresh};
+    };
+    Future<CoinSpendOutcome> spend() => service.spendCoins(gameId: 'chess', reason: 'hint');
+    expect((await spend()).succeeded, isFalse);
+    expect((await spend()).balanceAfter, 20);
+    expect((await spend()).balanceAfter, 15);
+    expect(ids[0], ids[1]);
+    expect(ids[2], isNot(ids[1]));
   });
 
   test('AdFreePassState handles current, future, expired, and excluded games', () {
@@ -84,6 +102,20 @@ void main() {
       ),
       isTrue,
     );
+
+    final gracePass = AdFreePassState(
+      isActive: true,
+      passType: 'monthly',
+      productId: 'ad_free_monthly',
+      status: 'grace_period',
+      expiresAt: futureExpiry,
+      autoRenewing: true,
+      includeFutureGames: true,
+      coveredGameIds: const ['chess'],
+      excludedGameIds: const [],
+    );
+    expect(gracePass.isActiveNow(), isTrue);
+    expect(gracePass.coversGame('chess'), isTrue);
 
     final expiredPass = AdFreePassState(
       isActive: true,
@@ -291,7 +323,7 @@ void main() {
   });
 
   testWidgets(
-    'ProfileScreen shows 10-digit ID and executes 3-step delete + 48h recover flow',
+    'ProfileScreen shows 10-digit ID and executes 3-step immediate delete flow',
     (tester) async {
       AccountService.instance.setStateForTest(
         AccountSnapshot(
@@ -302,29 +334,9 @@ void main() {
         ),
       );
 
-      var deletionRequested = false;
-      var accountRecovered = false;
+      var accountDeleted = false;
       AccountService.instance.debugRequestDeletionOverride = () async {
-        deletionRequested = true;
-        final pending = AccountDeletionState(
-          status: DeletionStatus.pending,
-          requestedAt: DateTime.now(),
-          scheduledPurgeAt: DateTime.now().add(const Duration(hours: 48)),
-        );
-        AccountService.instance.setStateForTest(
-          AccountService.instance.state.value.copyWith(
-            profile: _sampleProfile(deletion: pending),
-          ),
-        );
-        return pending;
-      };
-      AccountService.instance.debugRecoverAccountOverride = () async {
-        accountRecovered = true;
-        AccountService.instance.setStateForTest(
-          AccountService.instance.state.value.copyWith(
-            profile: _sampleProfile(deletion: AccountDeletionState.none),
-          ),
-        );
+        accountDeleted = true;
       };
 
       await tester.pumpWidget(const MaterialApp(home: ProfileScreen()));
@@ -334,6 +346,8 @@ void main() {
 
       final deleteButton = find.widgetWithText(OutlinedButton, 'Delete Account');
       await tester.scrollUntilVisible(deleteButton, 150);
+      await tester.ensureVisible(deleteButton);
+      await tester.pumpAndSettle();
       await tester.tap(deleteButton);
       await tester.pumpAndSettle();
 
@@ -356,29 +370,182 @@ void main() {
       await tester.tap(find.text('Confirm and Continue'));
       await tester.pumpAndSettle();
 
-      // Step 3 shows permanent loss & 48h recovery notice
+      // Step 3 warns of immediate permanent deletion with no 48-hour recovery notice
       expect(find.text('Final Notice (3 of 3)'), findsOneWidget);
-      expect(find.text('48-Hour Recovery Period'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('Confirm Deletion (Start 48-Hour Cooldown)'),
-        120,
+      expect(find.text('Immediate Permanent Deletion'), findsOneWidget);
+      expect(find.textContaining('48'), findsNothing);
+      final confirmDeleteBtn = find.text('Delete Account Permanently');
+      await tester.scrollUntilVisible(confirmDeleteBtn, 120);
+      await tester.ensureVisible(confirmDeleteBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(confirmDeleteBtn);
+      await tester.pumpAndSettle();
+
+      expect(accountDeleted, isTrue);
+      expect(AccountService.instance.state.value.isSignedIn, isFalse);
+      expect(find.text('Guest player'), findsOneWidget);
+      expect(
+        find.text('Your account has been permanently deleted.'),
+        findsOneWidget,
       );
-      await tester.tap(find.text('Confirm Deletion (Start 48-Hour Cooldown)'));
+    },
+  );
+
+  testWidgets(
+    'ProfileScreen lazily loads history page 1 and supports Load More + Retry',
+    (tester) async {
+      AccountService.instance.setStateForTest(
+        AccountSnapshot(
+          initialized: true,
+          signedInUid: 'uid_history_1',
+          authEmail: 'player@gamenest.app',
+          profile: _sampleProfile(),
+        ),
+      );
+
+      final purchaseCalls = <bool>[];
+      final txCalls = <bool>[];
+      var shouldFailInitialPurchases = true;
+
+      List<PurchaseRecord> makePurchases(int start, int count, String tag) =>
+          List.generate(
+            count,
+            (i) => PurchaseRecord(
+              purchaseId: 'p_${start + i}',
+              productId: '$tag #${start + i}',
+              purchaseType: 'coins',
+              status: 'completed',
+              priceInr: 12,
+              coveredGameIds: const [],
+            ),
+          );
+
+      List<CoinTransactionRecord> makeTxs(int start, int count) => List.generate(
+        count,
+        (i) => CoinTransactionRecord(
+          txId: 'tx_${start + i}',
+          type: 'spend',
+          amount: -5,
+          balanceBefore: 100 - (start + i) * 5,
+          balanceAfter: 95 - (start + i) * 5,
+          gameId: 'chess',
+          reason: 'hint #${start + i}',
+        ),
+      );
+
+      AccountService.instance.debugLoadPurchasesOverride = ({
+        required loadMore,
+      }) async {
+        purchaseCalls.add(loadMore);
+        if (!loadMore && shouldFailInitialPurchases) {
+          shouldFailInitialPurchases = false;
+          throw StateError('Network unavailable');
+        }
+        if (!loadMore) {
+          AccountService.instance.setStateForTest(
+            AccountService.instance.state.value.copyWith(
+              purchases: makePurchases(1, 10, 'coins_pack'),
+              purchasesLoaded: true,
+              purchasesLoading: false,
+              hasMorePurchases: true,
+              clearPurchasesError: true,
+            ),
+          );
+        } else {
+          AccountService.instance.setStateForTest(
+            AccountService.instance.state.value.copyWith(
+              purchases: [
+                ...AccountService.instance.state.value.purchases,
+                ...makePurchases(11, 2, 'ad_free_pass'),
+              ],
+              purchasesLoaded: true,
+              purchasesLoading: false,
+              hasMorePurchases: false,
+              clearPurchasesError: true,
+            ),
+          );
+        }
+      };
+
+      AccountService.instance.debugLoadTransactionsOverride = ({
+        required loadMore,
+      }) async {
+        txCalls.add(loadMore);
+        if (!loadMore) {
+          AccountService.instance.setStateForTest(
+            AccountService.instance.state.value.copyWith(
+              transactions: makeTxs(1, 12),
+              transactionsLoaded: true,
+              transactionsLoading: false,
+              hasMoreTransactions: true,
+              clearTransactionsError: true,
+            ),
+          );
+        } else {
+          AccountService.instance.setStateForTest(
+            AccountService.instance.state.value.copyWith(
+              transactions: [
+                ...AccountService.instance.state.value.transactions,
+                ...makeTxs(13, 1),
+              ],
+              transactionsLoaded: true,
+              transactionsLoading: false,
+              hasMoreTransactions: false,
+              clearTransactionsError: true,
+            ),
+          );
+        }
+      };
+
+      await tester.pumpWidget(const MaterialApp(home: ProfileScreen()));
       await tester.pumpAndSettle();
 
-      expect(deletionRequested, isTrue);
-      expect(find.text('Account Deletion Cooldown Active'), findsOneWidget);
-      expect(find.textContaining('Time left to recover:'), findsOneWidget);
+      Future<void> reveal(Finder finder) async {
+        await tester.scrollUntilVisible(finder, 150);
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+      }
 
-      // Recover account confirmation dialog cancels deletion
-      await tester.tap(find.text('Recover Account'));
-      await tester.pumpAndSettle();
-      expect(find.text('Recover account?'), findsOneWidget);
-      await tester.tap(find.text('Confirm Recovery'));
+      // Initial mount triggers lazy page-1 fetches once for each section.
+      expect(purchaseCalls, [false]);
+      expect(txCalls, [false]);
+
+      // Purchase section shows error + Retry button on first failure; Retry loads page 1.
+      final retryBtn = find.text('Retry');
+      await reveal(retryBtn);
+      expect(find.text('Network unavailable'), findsOneWidget);
+      await tester.tap(retryBtn);
       await tester.pumpAndSettle();
 
-      expect(accountRecovered, isTrue);
-      expect(find.text('Account Deletion Cooldown Active'), findsNothing);
+      expect(purchaseCalls, [false, false]);
+      expect(find.text('coins_pack #1'), findsOneWidget);
+      expect(find.text('coins_pack #10'), findsOneWidget);
+      expect(find.text('ad_free_pass #11'), findsNothing);
+
+      // Tapping Load more purchases loads remaining purchases and hides the button.
+      final loadMorePurchasesBtn = find.text('Load more purchases');
+      await reveal(loadMorePurchasesBtn);
+      await tester.tap(loadMorePurchasesBtn);
+      await tester.pumpAndSettle();
+
+      expect(purchaseCalls, [false, false, true]);
+      await reveal(find.text('ad_free_pass #12'));
+      expect(find.text('ad_free_pass #11'), findsOneWidget);
+      expect(find.text('ad_free_pass #12'), findsOneWidget);
+      expect(find.text('Load more purchases'), findsNothing);
+
+      // Activity section initially displays 1..12, and Load more activity loads #13.
+      await reveal(find.text('chess • hint #12'));
+      expect(find.text('chess • hint #13'), findsNothing);
+      final loadMoreTxBtn = find.text('Load more activity');
+      await reveal(loadMoreTxBtn);
+      await tester.tap(loadMoreTxBtn);
+      await tester.pumpAndSettle();
+
+      expect(txCalls, [false, true]);
+      await reveal(find.text('chess • hint #13'));
+      expect(find.text('chess • hint #13'), findsOneWidget);
+      expect(find.text('Load more activity'), findsNothing);
     },
   );
 }

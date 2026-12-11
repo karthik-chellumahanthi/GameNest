@@ -312,10 +312,10 @@ class _GameplayBannerAdState extends State<GameplayBannerAd> {
   void _onBannerToggleChanged() {
     if (!AdService.instance.isBannerEnabledForGame(widget.gameId)) {
       _disposeBanner();
-      if (mounted) setState(() {});
-    } else {
       _loadedWidth = null;
       _loadedOrientation = null;
+      if (mounted) setState(() {});
+    } else {
       _loadIfNeeded();
     }
   }
@@ -371,7 +371,7 @@ class _GameplayBannerAdState extends State<GameplayBannerAd> {
         onAdLoaded: (ad) async {
           if (!mounted ||
               generation != _loadGeneration ||
-              !service.bannersEnabled.value) {
+              !service.isBannerEnabledForGame(widget.gameId)) {
             await ad.dispose();
             return;
           }
@@ -379,7 +379,7 @@ class _GameplayBannerAdState extends State<GameplayBannerAd> {
           final platformSize = await loadedAd.getPlatformAdSize();
           if (!mounted ||
               generation != _loadGeneration ||
-              !service.bannersEnabled.value) {
+              !service.isBannerEnabledForGame(widget.gameId)) {
             await loadedAd.dispose();
             return;
           }

@@ -12,9 +12,10 @@ service cloud.firestore {
     // Security posture:
     //   - Client writes are disabled across all collections (`allow write: if false;`).
     //   - Account provisioning (`ensureUserAccount`), Play Billing verification,
-    //     wallet mutations (`spendCoins`), and 48-hour deletion/recovery transitions
-    //     (`requestAccountDeletion`, `recoverAccount`) run strictly in trusted Blaze
-    //     Cloud Functions via the Firebase Admin SDK.
+    //     wallet mutations (`spendCoins`), and immediate permanent account deletion
+    //     (`requestAccountDeletion`) run strictly in trusted Blaze Cloud Functions
+    //     via the Firebase Admin SDK (no 48-hour recovery cooldown and no
+    //     `recoverAccount`).
     //   - Global policy config (`appConfig/passPolicy`) is managed via Firebase
     //     Console / Admin SDK and readable only by authenticated clients.
     //
@@ -55,15 +56,10 @@ service cloud.firestore {
     //       - coveredGameIds: list<string> (required, max 500 items)
     //       - excludedGameIds: list<string> (required, max 500 items)
     //       - activePurchaseId: string | null (optional/nullable, <= 128 chars)
-    //   - deletion: map (required, server-managed 48-hour soft-deletion & recovery)
-    //       - status: string (required, enum: "none" | "pending")
-    //       - requestedAt: timestamp | null (required timestamp when status == "pending")
-    //       - scheduledPurgeAt: timestamp | null (required timestamp > requestedAt when status == "pending")
-    //       - recoveredAt: timestamp | null (optional/nullable)
     //
     // Subcollection: users/{uid}/purchases
     // Document ID: {purchaseId}
-    // Client queries: .orderBy('createdAt', descending: true).limit(50)
+    // Client queries: .orderBy('createdAt', descending: true).limit(10) (paginated)
     // Access: Owner-only read, no client writes (written strictly by Cloud Functions)
     // Fields:
     //   - createdAt: timestamp (required; used for descending purchase history ordering)
@@ -71,7 +67,7 @@ service cloud.firestore {
     //
     // Subcollection: users/{uid}/coinTransactions
     // Document ID: {txId}
-    // Client queries: .orderBy('createdAt', descending: true).limit(100)
+    // Client queries: .orderBy('createdAt', descending: true).limit(12) (paginated)
     // Access: Owner-only read, no client writes (written strictly by Cloud Functions)
     // Fields:
     //   - createdAt: timestamp (required; used for descending transaction ledger ordering)
@@ -321,31 +317,6 @@ service cloud.firestore {
         hasValidOptionalNullableString(pass, 'activePurchaseId', 1, 128);
     }
 
-    function isValidDeletionState(deletion) {
-      return deletion is map &&
-        deletion.keys().hasAll(['status']) &&
-        deletion.keys().hasOnly([
-          'status',
-          'requestedAt',
-          'scheduledPurgeAt',
-          'recoveredAt'
-        ]) &&
-        deletion.status in ['none', 'pending'] &&
-        hasValidOptionalNullableTimestamp(deletion, 'requestedAt') &&
-        hasValidOptionalNullableTimestamp(deletion, 'scheduledPurgeAt') &&
-        hasValidOptionalNullableTimestamp(deletion, 'recoveredAt') &&
-        (
-          deletion.status == 'none' ||
-          (
-            'requestedAt' in deletion &&
-            'scheduledPurgeAt' in deletion &&
-            deletion.requestedAt is timestamp &&
-            deletion.scheduledPurgeAt is timestamp &&
-            deletion.scheduledPurgeAt > deletion.requestedAt
-          )
-        );
-    }
-
     function isValidUser(data, uid) {
       return data is map &&
         data.keys().hasAll([
@@ -358,8 +329,7 @@ service cloud.firestore {
           'lastLoginAt',
           'updatedAt',
           'wallet',
-          'adFreePass',
-          'deletion'
+          'adFreePass'
         ]) &&
         data.keys().hasOnly([
           'uid',
@@ -373,8 +343,7 @@ service cloud.firestore {
           'lastLoginAt',
           'updatedAt',
           'wallet',
-          'adFreePass',
-          'deletion'
+          'adFreePass'
         ]) &&
         isNonEmptyString(data.uid, 128) &&
         data.uid == uid &&
@@ -390,13 +359,12 @@ service cloud.firestore {
         data.updatedAt >= data.createdAt &&
         data.lastLoginAt >= data.createdAt &&
         isValidWallet(data.wallet) &&
-        isValidAdFreePass(data.adFreePass) &&
-        isValidDeletionState(data.deletion);
+        isValidAdFreePass(data.adFreePass);
     }
 
     // If controlled client profile updates (e.g. displayName) are ever allowed in the
     // future, enforce this in update alongside locking server-owned nested maps
-    // (`wallet`, `adFreePass`, `deletion`) and identity fields.
+    // (`wallet`, `adFreePass`) and identity fields.
     function isValidUserUpdate(nextData, prevData, uid) {
       return isValidUser(nextData, uid) &&
         !nextData.diff(prevData).affectedKeys().hasAny([
@@ -407,8 +375,7 @@ service cloud.firestore {
           'appVersionCreated',
           'createdAt',
           'wallet',
-          'adFreePass',
-          'deletion'
+          'adFreePass'
         ]) &&
         nextData.updatedAt >= prevData.updatedAt;
     }
@@ -442,20 +409,21 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // User profile, wallet, ad-free pass, and deletion state (server-managed writes)
+    // User profile, wallet, and ad-free pass state (server-managed writes;
+    // deleted immediately via requestAccountDeletion)
     match /users/{uid} {
       allow read: if isOwner(uid);
       allow write: if false;
 
       // Play Billing purchase history:
-      // Supports client query: .orderBy('createdAt', descending: true).limit(50)
+      // Supports client query: .orderBy('createdAt', descending: true).limit(10)
       match /purchases/{purchaseId} {
         allow read: if isOwner(uid);
         allow write: if false;
       }
 
       // Virtual coin transaction ledger:
-      // Supports client query: .orderBy('createdAt', descending: true).limit(100)
+      // Supports client query: .orderBy('createdAt', descending: true).limit(12)
       match /coinTransactions/{txId} {
         allow read: if isOwner(uid);
         allow write: if false;

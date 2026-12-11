@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../models/account_models.dart';
 import '../services/account_service.dart';
+import '../services/billing_service.dart';
 import '../widgets/auth_dialog.dart';
 import 'account_deletion_flow.dart';
 
@@ -16,39 +16,36 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  Timer? _countdownTimer;
+  String? _requestedHistoryUid;
 
   @override
   void initState() {
     super.initState();
     AccountService.instance.state.addListener(_onAccountChanged);
-    _syncCountdownTimer();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _maybeLoadHistory();
+    });
   }
 
   @override
   void dispose() {
-    _countdownTimer?.cancel();
     AccountService.instance.state.removeListener(_onAccountChanged);
     super.dispose();
   }
 
   void _onAccountChanged() {
-    _syncCountdownTimer();
+    _maybeLoadHistory();
   }
 
-  void _syncCountdownTimer() {
-    final pending = AccountService.instance.state.value.isPendingDeletion;
-    if (pending && _countdownTimer == null) {
-      _countdownTimer = Timer.periodic(
-        const Duration(seconds: 1),
-        (_) {
-          if (mounted) setState(() {});
-        },
-      );
-    } else if (!pending && _countdownTimer != null) {
-      _countdownTimer?.cancel();
-      _countdownTimer = null;
+  void _maybeLoadHistory() {
+    final account = AccountService.instance.state.value;
+    if (!account.isSignedIn) {
+      _requestedHistoryUid = null;
+      return;
     }
+    if (_requestedHistoryUid == account.signedInUid) return;
+    _requestedHistoryUid = account.signedInUid;
+    unawaited(AccountService.instance.ensureHistoryLoaded());
   }
 
   Future<void> _copyAccountCode(String code) async {
@@ -84,45 +81,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  Future<void> _confirmRecovery() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Recover account?'),
-        content: const Text(
-          'This will stop the account deletion process and keep your 10-digit Account ID, Ad-Free Passes, purchases, and Virtual Coins.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Keep Deleting'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Confirm Recovery'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    try {
-      await AccountService.instance.recoverAccount();
-      if (!mounted) return;
+  Future<void> _startDeleteFlow() async {
+    final deleted = await launchAccountDeletionFlow(context);
+    if (deleted && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Account recovered. Deletion process canceled.'),
+          content: Text('Your account has been permanently deleted.'),
         ),
       );
-    } catch (err) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AccountService.friendlyErrorMessage(err))),
-      );
     }
-  }
-
-  Future<void> _startDeleteFlow() async {
-    await launchAccountDeletionFlow(context);
   }
 
   @override
@@ -139,7 +106,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ? _SignedInProfileBody(
                       account: account,
                       onCopyCode: _copyAccountCode,
-                      onRecoverTap: _confirmRecovery,
                       onSignOutTap: _confirmSignOut,
                       onDeleteTap: _startDeleteFlow,
                     )
@@ -216,14 +182,12 @@ class _SignedInProfileBody extends StatelessWidget {
   const _SignedInProfileBody({
     required this.account,
     required this.onCopyCode,
-    required this.onRecoverTap,
     required this.onSignOutTap,
     required this.onDeleteTap,
   });
 
   final AccountSnapshot account;
   final Future<void> Function(String code) onCopyCode;
-  final VoidCallback onRecoverTap;
   final VoidCallback onSignOutTap;
   final VoidCallback onDeleteTap;
 
@@ -238,16 +202,6 @@ class _SignedInProfileBody extends StatelessWidget {
     return '$y-$m-$d $hh:$mm';
   }
 
-  String _formatCooldown(Duration duration) {
-    final totalSeconds = duration.inSeconds;
-    final hours = totalSeconds ~/ 3600;
-    final minutes = (totalSeconds % 3600) ~/ 60;
-    final seconds = totalSeconds % 60;
-    return '${hours.toString().padLeft(2, '0')}h '
-        '${minutes.toString().padLeft(2, '0')}m '
-        '${seconds.toString().padLeft(2, '0')}s';
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -255,7 +209,6 @@ class _SignedInProfileBody extends StatelessWidget {
     final profile = account.profile;
     final pass = account.effectivePass;
     final passActive = pass.isActiveNow();
-    final deletion = profile?.deletion ?? AccountDeletionState.none;
     final code = account.accountCode;
 
     return ListView(
@@ -326,65 +279,6 @@ class _SignedInProfileBody extends StatelessWidget {
             ),
           ),
         ),
-        if (deletion.isPending) ...[
-          const SizedBox(height: 12),
-          Card(
-            color: colors.errorContainer,
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.hourglass_top_rounded, color: colors.error),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Account Deletion Cooldown Active',
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            color: colors.onErrorContainer,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Time left to recover: ${_formatCooldown(deletion.remainingCooldown())}',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      color: colors.onErrorContainer,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  if (deletion.scheduledPurgeAt case final purgeAt?) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      'Scheduled permanent deletion: ${_formatDateTime(purgeAt)}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colors.onErrorContainer,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                  Text(
-                    'All Ad-Free Passes, purchases, and Virtual Coins will be lost permanently once deleted. Manage recurring Google Play subscriptions in Google Play -> Payments & subscriptions.',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.onErrorContainer,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  FilledButton.icon(
-                    onPressed: account.busy ? null : onRecoverTap,
-                    icon: const Icon(Icons.restore_rounded),
-                    label: const Text('Recover Account'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
         const SizedBox(height: 12),
         Card(
           child: Padding(
@@ -429,73 +323,61 @@ class _SignedInProfileBody extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Purchase History', style: theme.textTheme.titleMedium),
-                const SizedBox(height: 8),
-                if (account.purchases.isEmpty)
-                  Text(
-                    'No purchases recorded on this account yet.',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  )
-                else
-                  for (final purchase in account.purchases.take(10))
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(purchase.productId),
-                      subtitle: Text(
-                        'Status: ${purchase.status}'
-                        '${purchase.expiresAt != null ? ' • Expires: ${_formatDateTime(purchase.expiresAt)}' : ''}',
-                      ),
-                      trailing: purchase.priceInr != null
-                          ? Text('₹${purchase.priceInr}')
-                          : null,
-                    ),
-              ],
-            ),
-          ),
+        _HistorySectionCard(
+          title: 'Purchase History',
+          loadingText: 'Loading purchase history...',
+          emptyText: 'No purchases recorded on this account yet.',
+          loading: account.purchasesLoading,
+          errorMessage: account.purchasesError,
+          hasMore: account.hasMorePurchases,
+          loadMoreLabel: 'Load more purchases',
+          onRetry: () =>
+              AccountService.instance.loadPurchases(forceRefresh: true),
+          onLoadMore: () => AccountService.instance.loadMorePurchases(),
+          children: [
+            for (final purchase in account.purchases)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(purchase.productId),
+                subtitle: Text(
+                  'Status: ${purchase.status}'
+                  '${purchase.expiresAt != null ? ' • Expires: ${_formatDateTime(purchase.expiresAt)}' : ''}',
+                ),
+                trailing: purchase.priceInr != null
+                    ? Text('₹${purchase.priceInr}')
+                    : null,
+              ),
+          ],
         ),
         const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Recent Coin Activity', style: theme.textTheme.titleMedium),
-                const SizedBox(height: 8),
-                if (account.transactions.isEmpty)
-                  Text(
-                    'No coin usage or reward activity yet.',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  )
-                else
-                  for (final tx in account.transactions.take(12))
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text('${tx.gameId} • ${tx.reason}'),
-                      subtitle: Text('Balance after: ${tx.balanceAfter}'),
-                      trailing: Text(
-                        tx.amount >= 0 ? '+${tx.amount}' : '${tx.amount}',
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          color: tx.amount >= 0 ? Colors.green : colors.error,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-              ],
-            ),
-          ),
+        _HistorySectionCard(
+          title: 'Recent Coin Activity',
+          loadingText: 'Loading coin activity...',
+          emptyText: 'No coin usage or reward activity yet.',
+          loading: account.transactionsLoading,
+          errorMessage: account.transactionsError,
+          hasMore: account.hasMoreTransactions,
+          loadMoreLabel: 'Load more activity',
+          onRetry: () =>
+              AccountService.instance.loadTransactions(forceRefresh: true),
+          onLoadMore: () => AccountService.instance.loadMoreTransactions(),
+          children: [
+            for (final tx in account.transactions)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text('${tx.gameId} • ${tx.reason}'),
+                subtitle: Text('Balance after: ${tx.balanceAfter}'),
+                trailing: Text(
+                  tx.amount >= 0 ? '+${tx.amount}' : '${tx.amount}',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: tx.amount >= 0 ? Colors.green : colors.error,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+          ],
         ),
         const SizedBox(height: 16),
         Row(
@@ -504,7 +386,9 @@ class _SignedInProfileBody extends StatelessWidget {
               child: OutlinedButton.icon(
                 onPressed: account.busy
                     ? null
-                    : () => AccountService.instance.refreshAccount(),
+                    : () => AccountService.instance.refreshAccount(
+                        includeHistory: true,
+                      ),
                 icon: const Icon(Icons.refresh),
                 label: const Text('Sync Account'),
               ),
@@ -519,19 +403,157 @@ class _SignedInProfileBody extends StatelessWidget {
             ),
           ],
         ),
-        if (!deletion.isPending) ...[
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: colors.error,
-              side: BorderSide(color: colors.error),
-            ),
-            onPressed: account.busy ? null : onDeleteTap,
-            icon: const Icon(Icons.delete_forever_outlined),
-            label: const Text('Delete Account'),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: account.busy
+              ? null
+              : () async {
+                  await BillingService.instance.restorePurchases();
+                  await AccountService.instance.ensureHistoryLoaded();
+                  if (!context.mounted) return;
+                  final billing = BillingService.instance.state.value;
+                  final msg = billing.errorMessage ??
+                      billing.noticeMessage ??
+                      'Purchases synced with Google Play.';
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(msg)),
+                  );
+                },
+          icon: const Icon(Icons.restore),
+          label: const Text('Restore Play Purchases'),
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: colors.error,
+            side: BorderSide(color: colors.error),
           ),
-        ],
+          onPressed: account.busy ? null : onDeleteTap,
+          icon: const Icon(Icons.delete_forever_outlined),
+          label: const Text('Delete Account'),
+        ),
       ],
+    );
+  }
+}
+
+class _HistorySectionCard extends StatelessWidget {
+  const _HistorySectionCard({
+    required this.title,
+    required this.loadingText,
+    required this.emptyText,
+    required this.loading,
+    required this.errorMessage,
+    required this.hasMore,
+    required this.loadMoreLabel,
+    required this.onRetry,
+    required this.onLoadMore,
+    required this.children,
+  });
+
+  final String title;
+  final String loadingText;
+  final String emptyText;
+  final bool loading;
+  final String? errorMessage;
+  final bool hasMore;
+  final String loadMoreLabel;
+  final VoidCallback onRetry;
+  final VoidCallback onLoadMore;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            if (loading && children.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  children: [
+                    const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      loadingText,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else if (errorMessage != null && children.isEmpty)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    errorMessage!,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.error,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton.icon(
+                    onPressed: onRetry,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Retry'),
+                  ),
+                ],
+              )
+            else if (children.isEmpty)
+              Text(
+                emptyText,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              )
+            else ...[
+              ...children,
+              if (errorMessage != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    errorMessage!,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.error,
+                    ),
+                  ),
+                ),
+              if (hasMore)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: loading ? null : onLoadMore,
+                      icon: loading
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.expand_more),
+                      label: Text(loading ? 'Loading...' : loadMoreLabel),
+                    ),
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

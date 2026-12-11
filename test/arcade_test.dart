@@ -1,3 +1,4 @@
+import 'reward_test_setup.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -42,12 +43,14 @@ class _GuaranteedDropBricks extends Bricks {
 }
 
 void main() {
+  configureRewardTests();
   TestWidgetsFlutterBinding.ensureInitialized();
   late SharedPreferences prefs;
   Setup defaults(GameSpec spec) => {
     for (final e in spec.settings.entries) e.key: e.value.first,
   };
   setUp(() async {
+    rootBundle.evict('assets/arcade/words.json');
     SharedPreferences.setMockInitialValues({});
     prefs = await SharedPreferences.getInstance();
   });
@@ -886,7 +889,7 @@ void main() {
     expect(boardRect.bottom, lessThan(640));
 
     // Swipe down well below the Snake board -> turns downward cleanly
-    await tester.dragFrom(const Offset(180, 660), const Offset(0, 60));
+    await tester.dragFrom(Offset(180, boardRect.bottom + 2), const Offset(0, 60));
     await tester.pump();
     expect((game.nx, game.ny), (0, 1));
     game.advance();

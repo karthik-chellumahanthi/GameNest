@@ -1,3 +1,4 @@
+import 'reward_test_setup.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,6 +7,7 @@ import 'package:game_nest/main.dart';
 import 'package:game_nest/games/fruit_merge/orchard_board.dart';
 
 void main() {
+  configureRewardTests();
   testWidgets('home, drops, pause, exit, overflow and replay', (tester) async {
     SharedPreferences.setMockInitialValues({'fruit_merge_best': 11, 'gamenest_coin_balance': 5});
     await tester.pumpWidget(const GameNestApp());

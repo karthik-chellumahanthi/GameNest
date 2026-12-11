@@ -729,11 +729,15 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
             size: 24,
           ),
           const SizedBox(width: 8),
-          Text(
+          Flexible(
+            child: Text(
             _playerName(color),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontWeight: isActive ? FontWeight.bold : FontWeight.w500,
               fontSize: 13.5,
+            ),
             ),
           ),
           if (advantage > 0) ...[

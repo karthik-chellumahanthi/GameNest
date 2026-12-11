@@ -8,6 +8,7 @@ import 'core/theme/app_theme.dart';
 import 'firebase_options.dart';
 import 'services/account_service.dart';
 import 'services/ad_service.dart';
+import 'services/billing_service.dart';
 import 'screens/home_screen.dart';
 import 'games/memory/screens/memory_game_screen.dart';
 import 'games/chess/chess_game_screen.dart';
@@ -29,6 +30,7 @@ Future<void> main() async {
     );
   }
   await AccountService.instance.initialize();
+  unawaited(BillingService.instance.initialize());
   unawaited(AdService.instance.ensureInitialized());
   runApp(const GameNestApp());
 }

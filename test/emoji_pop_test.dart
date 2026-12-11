@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_nest/games/emoji_pop/emoji_pop_game.dart'
@@ -129,6 +130,7 @@ void main() {
         screenWidth: 400,
         screenHeight: 600,
         difficulty: EmojiPopDifficulty.hard,
+        random: Random(42),
       );
 
       expect(engine.baseEmojiSpeed, 180);
@@ -137,7 +139,7 @@ void main() {
       // Advance 30s in 0.5s steps while keeping lives topped up.
       for (var i = 0; i < 61; i++) {
         engine.gameState.lives = 3;
-        engine.activeEmojis.removeWhere((e) => e.y > 500);
+        engine.activeEmojis.clear();
         engine.update(0.5);
       }
 

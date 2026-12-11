@@ -1,3 +1,4 @@
+import 'reward_test_setup.dart';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -54,6 +55,7 @@ List<LudoPlayer> _twoHumanPlayers() => [
     ];
 
 void main() {
+  configureRewardTests();
   group('LudoController rules', () {
     test('solo release skips five human turns after cancellation', () {
       final players = [_twoHumanPlayers().first,
@@ -182,6 +184,8 @@ void main() {
       expect(find.byKey(const ValueKey('red_0')), findsOneWidget);
       expect(find.byKey(const ValueKey('yellow_0')), findsOneWidget);
       expect(find.byKey(const ValueKey('green_0')), findsNothing);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
     });
 
     testWidgets('4 players team mode hides player setup and shows it when deselected',

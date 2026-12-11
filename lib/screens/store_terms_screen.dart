@@ -22,7 +22,7 @@ class StoreTermsScreen extends StatelessWidget {
     ),
     (
       'Billing and renewal',
-      'The Monthly Pass covers one billing month and the Yearly Pass covers one billing year. Both renew automatically unless you cancel before the next renewal in Google Play under Payments & subscriptions. You generally keep access until the paid period ends, subject to applicable law and Google Play policies. Google Play shows the final price before you confirm.',
+      'The Monthly Pass covers one billing month and the Yearly Pass covers one billing year. Both renew automatically unless you cancel before the next renewal in Google Play under Payments & subscriptions. Access continues through the active paid period and any Google Play billing grace period, and ends if the subscription expires, enters account hold, is paused, or is refunded or revoked. Google Play shows the final price before you confirm.',
     ),
     (
       'Lifetime Pass',

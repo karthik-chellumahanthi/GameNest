@@ -22,9 +22,28 @@ enum CoinSpendStatus {
   success,
   notSignedIn,
   offline,
-  pendingDeletion,
   insufficientBalance,
   error,
+}
+
+class PlayPurchaseVerificationResult {
+  const PlayPurchaseVerificationResult({
+    required this.purchaseId,
+    required this.productId,
+    required this.granted,
+    this.alreadyGranted = false,
+    this.restored = false,
+    this.balanceAfter,
+    this.status,
+  });
+
+  final String purchaseId;
+  final String productId;
+  final bool granted;
+  final bool alreadyGranted;
+  final bool restored;
+  final int? balanceAfter;
+  final String? status;
 }
 
 class CoinSpendOutcome {
@@ -50,10 +69,19 @@ class AccountSnapshot {
     this.authEmail,
     this.authDisplayName,
     this.profile,
+    this.cachedCoinBalance = 0,
     this.passPolicy = PassPolicy.allowAll,
     this.effectivePass = AdFreePassState.empty,
     this.purchases = const <PurchaseRecord>[],
+    this.purchasesLoaded = false,
+    this.purchasesLoading = false,
+    this.hasMorePurchases = false,
+    this.purchasesError,
     this.transactions = const <CoinTransactionRecord>[],
+    this.transactionsLoaded = false,
+    this.transactionsLoading = false,
+    this.hasMoreTransactions = false,
+    this.transactionsError,
     this.lastError,
   });
 
@@ -67,15 +95,23 @@ class AccountSnapshot {
   final PassPolicy passPolicy;
   final AdFreePassState effectivePass;
   final List<PurchaseRecord> purchases;
+  final bool purchasesLoaded;
+  final bool purchasesLoading;
+  final bool hasMorePurchases;
+  final String? purchasesError;
   final List<CoinTransactionRecord> transactions;
+  final bool transactionsLoaded;
+  final bool transactionsLoading;
+  final bool hasMoreTransactions;
+  final String? transactionsError;
   final String? lastError;
 
   bool get isSignedIn => signedInUid != null;
-  bool get isPendingDeletion => profile?.deletion.isPending ?? false;
   String get accountCode => profile?.accountCode ?? '';
   String? get email => profile?.email ?? authEmail;
   String? get displayName => profile?.displayName ?? authDisplayName;
-  int get coinBalance => profile?.coinBalance ?? 0;
+  final int cachedCoinBalance;
+  int get coinBalance => profile?.coinBalance ?? cachedCoinBalance;
 
   AccountSnapshot copyWith({
     bool? initialized,
@@ -89,10 +125,21 @@ class AccountSnapshot {
     bool clearAuthDisplayName = false,
     UserAccountProfile? profile,
     bool clearProfile = false,
+    int? cachedCoinBalance,
     PassPolicy? passPolicy,
     AdFreePassState? effectivePass,
     List<PurchaseRecord>? purchases,
+    bool? purchasesLoaded,
+    bool? purchasesLoading,
+    bool? hasMorePurchases,
+    String? purchasesError,
+    bool clearPurchasesError = false,
     List<CoinTransactionRecord>? transactions,
+    bool? transactionsLoaded,
+    bool? transactionsLoading,
+    bool? hasMoreTransactions,
+    String? transactionsError,
+    bool clearTransactionsError = false,
     String? lastError,
     bool clearError = false,
   }) {
@@ -107,18 +154,31 @@ class AccountSnapshot {
           ? null
           : (authDisplayName ?? this.authDisplayName),
       profile: clearProfile ? null : (profile ?? this.profile),
+      cachedCoinBalance: clearSignedInUid ? 0 : cachedCoinBalance ?? this.cachedCoinBalance,
       passPolicy: passPolicy ?? this.passPolicy,
       effectivePass: effectivePass ?? this.effectivePass,
       purchases: purchases ?? this.purchases,
+      purchasesLoaded: purchasesLoaded ?? this.purchasesLoaded,
+      purchasesLoading: purchasesLoading ?? this.purchasesLoading,
+      hasMorePurchases: hasMorePurchases ?? this.hasMorePurchases,
+      purchasesError: clearPurchasesError
+          ? null
+          : (purchasesError ?? this.purchasesError),
       transactions: transactions ?? this.transactions,
+      transactionsLoaded: transactionsLoaded ?? this.transactionsLoaded,
+      transactionsLoading: transactionsLoading ?? this.transactionsLoading,
+      hasMoreTransactions: hasMoreTransactions ?? this.hasMoreTransactions,
+      transactionsError: clearTransactionsError
+          ? null
+          : (transactionsError ?? this.transactionsError),
       lastError: clearError ? null : (lastError ?? this.lastError),
     );
   }
 }
 
-/// Manages Firebase Authentication, Firestore profile & history streams,
-/// offline Ad-Free Pass caching, online-only coin operations, and the 48-hour
-/// account deletion + recovery lifecycle.
+/// Manages Firebase Authentication, Firestore profile & lazy history,
+/// offline Ad-Free Pass caching, online-only coin operations, and permanent
+/// account deletion.
 class AccountService {
   AccountService._();
 
@@ -127,6 +187,8 @@ class AccountService {
   static const String _functionsRegion = 'asia-south1';
   static const String _appVersion = '1.0.0+1';
   static const String _passCacheKey = 'gamenest_pass_cache_v1';
+  static const int purchasesPageSize = 10;
+  static const int transactionsPageSize = 12;
 
   final ValueNotifier<AccountSnapshot> state = ValueNotifier<AccountSnapshot>(
     const AccountSnapshot(),
@@ -158,31 +220,40 @@ class AccountService {
     required String gameId,
     required String reason,
   })? debugSpendCoinsOverride;
+  @visibleForTesting
+  Future<Map<String, dynamic>> Function(Map<String, dynamic>)? debugDebitTransport;
 
   @visibleForTesting
-  Future<bool> Function({
-    required int amount,
-    required String gameId,
-    required String reason,
-  })? debugCreditGameplayCoinsOverride;
+  Future<void> Function()? debugRequestDeletionOverride;
 
   @visibleForTesting
-  Future<AccountDeletionState> Function()? debugRequestDeletionOverride;
+  Future<PlayPurchaseVerificationResult> Function({
+    required String productId,
+    required String purchaseToken,
+    String? orderId,
+  })? debugVerifyPlayPurchaseOverride;
 
   @visibleForTesting
-  Future<void> Function()? debugRecoverAccountOverride;
+  Future<void> Function({required bool loadMore})? debugLoadPurchasesOverride;
+
+  @visibleForTesting
+  Future<void> Function({required bool loadMore})? debugLoadTransactionsOverride;
 
   Future<void>? _initFuture;
   Future<void>? _googleInitFuture;
   bool _googleInitialized = false;
   bool _provisioningInFlight = false;
+  String? _deletingUid;
   Timer? _expiryTimer;
 
   StreamSubscription<User?>? _authSub;
+  SharedPreferences? _storage;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _userSub;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _policySub;
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _purchasesSub;
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _txSub;
+  DocumentSnapshot<Map<String, dynamic>>? _lastPurchaseDoc;
+  DocumentSnapshot<Map<String, dynamic>>? _lastTransactionDoc;
+  bool _purchasesDirty = false;
+  bool _transactionsDirty = false;
 
   bool get _isWidgetTest => WidgetsBinding.instance.runtimeType
       .toString()
@@ -212,11 +283,10 @@ class AccountService {
     }
 
     final auth = FirebaseAuth.instance;
+    _storage = await SharedPreferences.getInstance();
     final currentUser = auth.currentUser;
     if (currentUser != null) {
-      await _loadOfflinePassCache(currentUser.uid);
       _attachUserSession(currentUser, ensureServer: false);
-      unawaited(_ensureServerAccountIfOnline());
     } else {
       AdService.instance.syncPassEntitlement(
         pass: AdFreePassState.empty,
@@ -238,7 +308,15 @@ class AccountService {
           clearProfile: true,
           effectivePass: AdFreePassState.empty,
           purchases: const <PurchaseRecord>[],
+          purchasesLoaded: false,
+          purchasesLoading: false,
+          hasMorePurchases: false,
+          clearPurchasesError: true,
           transactions: const <CoinTransactionRecord>[],
+          transactionsLoaded: false,
+          transactionsLoading: false,
+          hasMoreTransactions: false,
+          clearTransactionsError: true,
           clearError: true,
         );
         _syncAdsAndExpiryTimer();
@@ -257,7 +335,15 @@ class AccountService {
   }
 
   void _attachUserSession(User user, {required bool ensureServer}) {
+    if (FirebaseAuth.instance.currentUser?.uid != user.uid) return;
     _cancelFirestoreListeners();
+    _resetHistoryPaginationState();
+    if (state.value.signedInUid != user.uid) {
+      if (state.value.signedInUid != null) unawaited(_clearOfflinePassCache());
+      state.value = AccountSnapshot(initialized: state.value.initialized, signedInUid: user.uid);
+      _loadOfflinePassCache(user.uid);
+      _syncAdsAndExpiryTimer();
+    }
     state.value = state.value.copyWith(
       backendAvailable: true,
       signedInUid: user.uid,
@@ -270,6 +356,7 @@ class AccountService {
 
     _policySub = firestore.doc('appConfig/passPolicy').snapshots().listen(
       (snap) {
+        if (state.value.signedInUid != user.uid || (!snap.exists && snap.metadata.isFromCache)) return;
         final policy = snap.exists
             ? PassPolicy.fromMap(snap.data())
             : PassPolicy.allowAll;
@@ -282,8 +369,11 @@ class AccountService {
 
     _userSub = firestore.collection('users').doc(user.uid).snapshots().listen(
       (snap) {
+        if (state.value.signedInUid != user.uid) return;
         if (!snap.exists || snap.data() == null) {
-          if (ensureServer || !_provisioningInFlight) {
+          if (_deletingUid == user.uid) return;
+          // Wait for non-cached confirmation unless explicit sign-in/up requested provisioning.
+          if ((ensureServer || !snap.metadata.isFromCache) && !_provisioningInFlight) {
             unawaited(_ensureServerAccountIfOnline());
           }
           return;
@@ -306,57 +396,27 @@ class AccountService {
         );
       },
     );
-
-    _purchasesSub = firestore
-        .collection('users')
-        .doc(user.uid)
-        .collection('purchases')
-        .orderBy('createdAt', descending: true)
-        .limit(50)
-        .snapshots()
-        .listen(
-      (snap) {
-        final list = snap.docs
-            .map((doc) => PurchaseRecord.fromMap(doc.data(), doc.id))
-            .toList(growable: false);
-        state.value = state.value.copyWith(purchases: list);
-      },
-      onError: (_) {},
-    );
-
-    _txSub = firestore
-        .collection('users')
-        .doc(user.uid)
-        .collection('coinTransactions')
-        .orderBy('createdAt', descending: true)
-        .limit(100)
-        .snapshots()
-        .listen(
-      (snap) {
-        final list = snap.docs
-            .map((doc) => CoinTransactionRecord.fromMap(doc.data(), doc.id))
-            .toList(growable: false);
-        state.value = state.value.copyWith(transactions: list);
-      },
-      onError: (_) {},
-    );
   }
 
   void _detachUserSession() {
     _cancelFirestoreListeners();
+    _resetHistoryPaginationState();
     _expiryTimer?.cancel();
     _expiryTimer = null;
+  }
+
+  void _resetHistoryPaginationState() {
+    _lastPurchaseDoc = null;
+    _lastTransactionDoc = null;
+    _purchasesDirty = false;
+    _transactionsDirty = false;
   }
 
   void _cancelFirestoreListeners() {
     unawaited(_userSub?.cancel());
     unawaited(_policySub?.cancel());
-    unawaited(_purchasesSub?.cancel());
-    unawaited(_txSub?.cancel());
     _userSub = null;
     _policySub = null;
-    _purchasesSub = null;
-    _txSub = null;
   }
 
   void _syncAdsAndExpiryTimer() {
@@ -374,9 +434,9 @@ class AccountService {
     final expiresAt = current.effectivePass.expiresAt;
     if (current.effectivePass.isActive && expiresAt != null) {
       final remaining = expiresAt.difference(DateTime.now());
-      if (remaining > Duration.zero && remaining <= const Duration(days: 7)) {
+      if (remaining > Duration.zero) {
         _expiryTimer = Timer(
-          remaining + const Duration(seconds: 1),
+          remaining,
           () {
             AdService.instance.syncPassEntitlement(
               pass: state.value.effectivePass,
@@ -388,14 +448,16 @@ class AccountService {
     }
   }
 
-  Future<void> _loadOfflinePassCache(String uid) async {
+  void _loadOfflinePassCache(String uid) {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_passCacheKey);
+      final raw = _storage?.getString(_passCacheKey);
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) return;
-      if (decoded['uid'] != uid) return;
+      if (decoded['uid'] != uid) {
+        unawaited(_clearOfflinePassCache());
+        return;
+      }
 
       final passMap = decoded['pass'];
       final policyMap = decoded['policy'];
@@ -407,6 +469,7 @@ class AccountService {
           : PassPolicy.allowAll;
 
       state.value = state.value.copyWith(
+        cachedCoinBalance: decoded['coinBalance'] is int ? decoded['coinBalance'] as int : 0,
         effectivePass: pass,
         passPolicy: policy,
       );
@@ -421,20 +484,19 @@ class AccountService {
     final uid = current.signedInUid;
     if (uid == null) return;
     try {
-      final prefs = await SharedPreferences.getInstance();
       final payload = jsonEncode({
         'uid': uid,
+        'coinBalance': current.coinBalance,
         'pass': current.effectivePass.toJson(),
         'policy': current.passPolicy.toJson(),
       });
-      await prefs.setString(_passCacheKey, payload);
+      await _storage?.setString(_passCacheKey, payload);
     } catch (_) {}
   }
 
   Future<void> _clearOfflinePassCache() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_passCacheKey);
+      await _storage?.remove(_passCacheKey);
     } catch (_) {}
   }
 
@@ -470,24 +532,28 @@ class AccountService {
           })
           .timeout(const Duration(seconds: 15));
 
-      final userDoc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(user.uid)
-          .get();
-      if (userDoc.exists && userDoc.data() != null) {
-        final profile = UserAccountProfile.fromMap(userDoc.data()!, user.uid);
-        state.value = state.value.copyWith(
-          profile: profile,
-          authEmail: profile.email ?? user.email,
-          authDisplayName: profile.displayName ?? user.displayName,
-          effectivePass: profile.adFreePass,
-          clearError: true,
-        );
-        _syncAdsAndExpiryTimer();
-        unawaited(_persistOfflinePassCache());
-      }
+      await _fetchUserProfileDoc(user);
     } finally {
       _provisioningInFlight = false;
+    }
+  }
+
+  Future<void> _fetchUserProfileDoc(User user) async {
+    final userDoc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .get();
+    if (state.value.signedInUid == user.uid && userDoc.exists && userDoc.data() != null) {
+      final profile = UserAccountProfile.fromMap(userDoc.data()!, user.uid);
+      state.value = state.value.copyWith(
+        profile: profile,
+        authEmail: profile.email ?? user.email,
+        authDisplayName: profile.displayName ?? user.displayName,
+        effectivePass: profile.adFreePass,
+        clearError: true,
+      );
+      _syncAdsAndExpiryTimer();
+      unawaited(_persistOfflinePassCache());
     }
   }
 
@@ -619,6 +685,8 @@ class AccountService {
     }
 
     _detachUserSession();
+    state.value = AccountSnapshot(initialized: state.value.initialized, backendAvailable: state.value.backendAvailable);
+    _syncAdsAndExpiryTimer();
     await _clearOfflinePassCache();
 
     if (isBackendSupported) {
@@ -628,34 +696,247 @@ class AccountService {
       await FirebaseAuth.instance.signOut();
     }
 
-    state.value = state.value.copyWith(
-      clearSignedInUid: true,
-      clearAuthEmail: true,
-      clearAuthDisplayName: true,
-      clearProfile: true,
-      effectivePass: AdFreePassState.empty,
-      purchases: const <PurchaseRecord>[],
-      transactions: const <CoinTransactionRecord>[],
-      clearError: true,
-    );
-    _syncAdsAndExpiryTimer();
   }
 
-  Future<void> refreshAccount() async {
+  Future<void> refreshAccount({bool includeHistory = false}) async {
     final override = debugRefreshAccountOverride;
     if (override != null) {
       await override();
+      if (includeHistory) {
+        _purchasesDirty = true;
+        _transactionsDirty = true;
+        await Future.wait([
+          loadPurchases(forceRefresh: true),
+          loadTransactions(forceRefresh: true),
+        ]);
+      }
       return;
     }
     if (!isBackendSupported || !state.value.isSignedIn) return;
     state.value = state.value.copyWith(busy: true, clearError: true);
     try {
       await _ensureServerAccount();
+      _purchasesDirty = true;
+      _transactionsDirty = true;
+      if (includeHistory) {
+        await Future.wait([
+          loadPurchases(forceRefresh: true),
+          loadTransactions(forceRefresh: true),
+        ]);
+      }
     } catch (err) {
       state.value = state.value.copyWith(lastError: friendlyErrorMessage(err));
       rethrow;
     } finally {
       state.value = state.value.copyWith(busy: false);
+    }
+  }
+
+  /// Lazily loads page 1 of purchases & coin transactions when a history view
+  /// (such as Profile) opens, instead of syncing full history on app launch.
+  Future<void> ensureHistoryLoaded() async {
+    final current = state.value;
+    if (!current.isSignedIn) return;
+    final needPurchases =
+        (!current.purchasesLoaded || _purchasesDirty) &&
+        !current.purchasesLoading;
+    final needTransactions =
+        (!current.transactionsLoaded || _transactionsDirty) &&
+        !current.transactionsLoading;
+    if (!needPurchases && !needTransactions) return;
+    await Future.wait([
+      if (needPurchases) loadPurchases(forceRefresh: _purchasesDirty),
+      if (needTransactions) loadTransactions(forceRefresh: _transactionsDirty),
+    ]);
+  }
+
+  Future<void> loadPurchases({
+    bool forceRefresh = false,
+    bool loadMore = false,
+  }) async {
+    if (loadMore && !state.value.hasMorePurchases) return;
+    await _loadHistorySection(
+      subcollection: 'purchases',
+      pageSize: purchasesPageSize,
+      loadMore: loadMore,
+      forceRefresh: forceRefresh,
+      override: debugLoadPurchasesOverride,
+      isAlreadyLoaded: () => state.value.purchasesLoaded && !_purchasesDirty,
+      isLoading: () => state.value.purchasesLoading,
+      getCursor: () => _lastPurchaseDoc,
+      setCursor: (doc) => _lastPurchaseDoc = doc,
+      clearDirty: () => _purchasesDirty = false,
+      setLoadingState: ({required bool loading, String? error, bool clearError = false}) {
+        state.value = state.value.copyWith(
+          purchasesLoading: loading,
+          purchasesError: error,
+          clearPurchasesError: clearError,
+        );
+      },
+      applyDocs: (docs, {required bool append, required bool hasMore}) {
+        final mapped = docs
+            .map((doc) => PurchaseRecord.fromMap(doc.data(), doc.id))
+            .toList(growable: false);
+        final items = append
+            ? _mergeUnique(state.value.purchases, mapped, (e) => e.purchaseId)
+            : mapped;
+        state.value = state.value.copyWith(
+          purchases: items,
+          purchasesLoaded: true,
+          purchasesLoading: false,
+          hasMorePurchases: hasMore,
+          clearPurchasesError: true,
+        );
+      },
+    );
+  }
+
+  Future<void> loadMorePurchases() => loadPurchases(loadMore: true);
+
+  Future<void> loadTransactions({
+    bool forceRefresh = false,
+    bool loadMore = false,
+  }) async {
+    if (loadMore && !state.value.hasMoreTransactions) return;
+    await _loadHistorySection(
+      subcollection: 'coinTransactions',
+      pageSize: transactionsPageSize,
+      loadMore: loadMore,
+      forceRefresh: forceRefresh,
+      override: debugLoadTransactionsOverride,
+      isAlreadyLoaded: () => state.value.transactionsLoaded && !_transactionsDirty,
+      isLoading: () => state.value.transactionsLoading,
+      getCursor: () => _lastTransactionDoc,
+      setCursor: (doc) => _lastTransactionDoc = doc,
+      clearDirty: () => _transactionsDirty = false,
+      setLoadingState: ({required bool loading, String? error, bool clearError = false}) {
+        state.value = state.value.copyWith(
+          transactionsLoading: loading,
+          transactionsError: error,
+          clearTransactionsError: clearError,
+        );
+      },
+      applyDocs: (docs, {required bool append, required bool hasMore}) {
+        final mapped = docs
+            .map((doc) => CoinTransactionRecord.fromMap(doc.data(), doc.id))
+            .toList(growable: false);
+        final items = append
+            ? _mergeUnique(state.value.transactions, mapped, (e) => e.txId)
+            : mapped;
+        state.value = state.value.copyWith(
+          transactions: items,
+          transactionsLoaded: true,
+          transactionsLoading: false,
+          hasMoreTransactions: hasMore,
+          clearTransactionsError: true,
+        );
+      },
+    );
+  }
+
+  Future<void> loadMoreTransactions() => loadTransactions(loadMore: true);
+
+  List<T> _mergeUnique<T>(
+    List<T> existing,
+    List<T> incoming,
+    String Function(T item) idOf,
+  ) {
+    final seen = existing.map(idOf).toSet();
+    final merged = List<T>.of(existing);
+    for (final item in incoming) {
+      if (seen.add(idOf(item))) merged.add(item);
+    }
+    return List<T>.unmodifiable(merged);
+  }
+
+  Future<void> _loadHistorySection({
+    required String subcollection,
+    required int pageSize,
+    required bool loadMore,
+    required bool forceRefresh,
+    required Future<void> Function({required bool loadMore})? override,
+    required bool Function() isAlreadyLoaded,
+    required bool Function() isLoading,
+    required DocumentSnapshot<Map<String, dynamic>>? Function() getCursor,
+    required void Function(DocumentSnapshot<Map<String, dynamic>>? doc) setCursor,
+    required VoidCallback clearDirty,
+    required void Function({
+      required bool loading,
+      String? error,
+      bool clearError,
+    }) setLoadingState,
+    required void Function(
+      List<QueryDocumentSnapshot<Map<String, dynamic>>> docs, {
+      required bool append,
+      required bool hasMore,
+    }) applyDocs,
+  }) async {
+    final uid = state.value.signedInUid;
+    if (uid == null || isLoading()) return;
+    if (!loadMore && !forceRefresh && isAlreadyLoaded()) return;
+
+    if (override != null) {
+      setLoadingState(loading: true, clearError: true);
+      try {
+        await override(loadMore: loadMore);
+        if (state.value.signedInUid != uid) return;
+        clearDirty();
+      } catch (err) {
+        if (state.value.signedInUid != uid) return;
+        setLoadingState(loading: false, error: friendlyErrorMessage(err));
+        return;
+      }
+      if (state.value.signedInUid == uid) {
+        setLoadingState(loading: false);
+      }
+      return;
+    }
+
+    if (!isBackendSupported) return;
+
+    final cursor = loadMore ? getCursor() : null;
+    if (loadMore && cursor == null) return;
+
+    setLoadingState(loading: true, clearError: true);
+    try {
+      final online = await ConnectivityHelper.hasInternet();
+      if (state.value.signedInUid != uid) return;
+      if (!online) {
+        setLoadingState(
+          loading: false,
+          error: 'Connect to the internet to load history.',
+        );
+        return;
+      }
+
+      Query<Map<String, dynamic>> query = FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection(subcollection)
+          .orderBy('createdAt', descending: true);
+      if (cursor != null) {
+        query = query.startAfterDocument(cursor);
+      }
+      final snap = await query
+          .limit(pageSize)
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 12));
+      if (state.value.signedInUid != uid) return;
+
+      if (!loadMore) {
+        setCursor(snap.docs.isEmpty ? null : snap.docs.last);
+      } else if (snap.docs.isNotEmpty) {
+        setCursor(snap.docs.last);
+      }
+      clearDirty();
+      applyDocs(
+        snap.docs,
+        append: loadMore,
+        hasMore: snap.docs.length == pageSize,
+      );
+    } catch (err) {
+      if (state.value.signedInUid != uid) return;
+      setLoadingState(loading: false, error: friendlyErrorMessage(err));
     }
   }
 
@@ -676,59 +957,58 @@ class AccountService {
         message: 'Sign in or create an account to use virtual coins.',
       );
     }
-    if (current.isPendingDeletion) {
-      return const CoinSpendOutcome(
-        status: CoinSpendStatus.pendingDeletion,
-        message: 'Recover your account first before spending coins.',
-      );
-    }
     if (!await ConnectivityHelper.hasInternet()) {
       return const CoinSpendOutcome(
         status: CoinSpendStatus.offline,
         message: 'Connect to the internet to spend coins.',
       );
     }
-    if (current.profile != null && current.profile!.coinBalance < amount) {
-      return const CoinSpendOutcome(
-        status: CoinSpendStatus.insufficientBalance,
-        message: 'Not enough coins.',
-      );
+    if (state.value.signedInUid != current.signedInUid) {
+      return const CoinSpendOutcome(status: CoinSpendStatus.notSignedIn);
     }
-    if (!isBackendSupported) {
+    if (!isBackendSupported && debugDebitTransport == null) {
       return const CoinSpendOutcome(
         status: CoinSpendStatus.error,
         message: 'Firebase backend is unavailable.',
       );
     }
 
+    final key = 'pending_reward_${jsonEncode([current.signedInUid, gameId, reason])}';
+    if (!_pendingSpendCalls.add(key)) {
+      return const CoinSpendOutcome(status: CoinSpendStatus.error, message: 'Reward already processing.');
+    }
     try {
-      final requestId =
+      final prefs = await SharedPreferences.getInstance();
+      final requestId = prefs.getString(key) ??
           'sp_${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(99999)}';
-      final response = await _functions
-          .httpsCallable('spendCoins')
-          .call<Map<String, dynamic>>(<String, dynamic>{
+      if (!await prefs.setString(key, requestId)) throw StateError('Could not save reward request.');
+      if (state.value.signedInUid != current.signedInUid) {
+        return const CoinSpendOutcome(status: CoinSpendStatus.notSignedIn);
+      }
+      final payload = <String, dynamic>{
             'amount': amount,
             'gameId': gameId,
             'reason': reason,
             'requestId': requestId,
-          });
-      final balanceAfter = (response.data['balanceAfter'] as num?)?.toInt();
-      if (balanceAfter != null) {
-        _applyOptimisticCoinBalance(balanceAfter, deltaSpent: amount);
+      };
+      final transport = debugDebitTransport;
+      final data = transport != null ? await transport(payload) :
+          (await _functions.httpsCallable('spendCoins').call<Map<String, dynamic>>(payload)).data;
+      final balanceAfter = (data['balanceAfter'] as num?)?.toInt();
+      if (!await prefs.remove(key)) throw StateError('Could not finalize reward request.');
+      if (state.value.signedInUid != current.signedInUid) {
+        return const CoinSpendOutcome(status: CoinSpendStatus.notSignedIn);
       }
+      if (balanceAfter != null) {
+        _applyOptimisticCoinBalance(balanceAfter, deltaSpent: data['deduplicated'] == true ? 0 : amount);
+      }
+      _transactionsDirty = true;
       return CoinSpendOutcome(
         status: CoinSpendStatus.success,
         balanceAfter: balanceAfter,
       );
     } on FirebaseFunctionsException catch (err) {
       if (err.code == 'failed-precondition') {
-        final msg = (err.message ?? '').toLowerCase();
-        if (msg.contains('deletion')) {
-          return CoinSpendOutcome(
-            status: CoinSpendStatus.pendingDeletion,
-            message: err.message,
-          );
-        }
         return CoinSpendOutcome(
           status: CoinSpendStatus.insufficientBalance,
           message: err.message,
@@ -749,56 +1029,23 @@ class AccountService {
         status: CoinSpendStatus.error,
         message: friendlyErrorMessage(err),
       );
+    } finally {
+      _pendingSpendCalls.remove(key);
     }
   }
 
-  Future<bool> creditGameplayCoins({
-    required int amount,
-    required String gameId,
-    required String reason,
-  }) async {
-    final override = debugCreditGameplayCoinsOverride;
-    if (override != null) {
-      return override(amount: amount, gameId: gameId, reason: reason);
-    }
-
-    final current = state.value;
-    if (!isBackendSupported ||
-        !current.isSignedIn ||
-        current.isPendingDeletion) {
-      return false;
-    }
-    if (!await ConnectivityHelper.hasInternet()) {
-      return false;
-    }
-
-    try {
-      final requestId =
-          'cr_${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(99999)}';
-      final response = await _functions
-          .httpsCallable('creditCoins')
-          .call<Map<String, dynamic>>(<String, dynamic>{
-            'amount': amount,
-            'gameId': gameId,
-            'reason': reason,
-            'requestId': requestId,
-          });
-      final balanceAfter = (response.data['balanceAfter'] as num?)?.toInt();
-      if (balanceAfter != null) {
-        _applyOptimisticCoinBalance(balanceAfter, deltaSpent: 0);
-      }
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
+  final _pendingSpendCalls = <String>{};
 
   void _applyOptimisticCoinBalance(
     int balanceAfter, {
     required int deltaSpent,
   }) {
     final existing = state.value.profile;
-    if (existing == null) return;
+    if (existing == null) {
+      state.value = state.value.copyWith(cachedCoinBalance: balanceAfter);
+      unawaited(_persistOfflinePassCache());
+      return;
+    }
     state.value = state.value.copyWith(
       profile: UserAccountProfile(
         uid: existing.uid,
@@ -812,103 +1059,104 @@ class AccountService {
         totalCoinsPurchased: existing.totalCoinsPurchased,
         totalCoinsSpent: existing.totalCoinsSpent + deltaSpent,
         adFreePass: existing.adFreePass,
-        deletion: existing.deletion,
       ),
     );
+    unawaited(_persistOfflinePassCache());
   }
 
-  Future<AccountDeletionState> requestAccountDeletion() async {
+  Future<void> requestAccountDeletion() async {
     final override = debugRequestDeletionOverride;
-    if (override != null) return override();
-
-    if (!isBackendSupported) {
-      throw StateError('Firebase backend is unavailable in this runtime.');
-    }
-    state.value = state.value.copyWith(busy: true, clearError: true);
-    try {
-      final response = await _functions
-          .httpsCallable('requestAccountDeletion')
-          .call<Map<String, dynamic>>(<String, dynamic>{
-            'confirmationPhrase': 'delete',
-            'acknowledgedPermanentLoss': true,
-          });
-
-      final requestedMs = (response.data['requestedAtMs'] as num?)?.toInt();
-      final scheduledMs =
-          (response.data['scheduledPurgeAtMs'] as num?)?.toInt();
-      final deletion = AccountDeletionState(
-        status: DeletionStatus.pending,
-        requestedAt: requestedMs != null
-            ? DateTime.fromMillisecondsSinceEpoch(requestedMs)
-            : DateTime.now(),
-        scheduledPurgeAt: scheduledMs != null
-            ? DateTime.fromMillisecondsSinceEpoch(scheduledMs)
-            : DateTime.now().add(const Duration(hours: 48)),
-      );
-
-      final existing = state.value.profile;
-      if (existing != null) {
-        state.value = state.value.copyWith(
-          profile: UserAccountProfile(
-            uid: existing.uid,
-            accountCode: existing.accountCode,
-            email: existing.email,
-            displayName: existing.displayName,
-            authProvider: existing.authProvider,
-            createdAt: existing.createdAt,
-            lastLoginAt: existing.lastLoginAt,
-            coinBalance: existing.coinBalance,
-            totalCoinsPurchased: existing.totalCoinsPurchased,
-            totalCoinsSpent: existing.totalCoinsSpent,
-            adFreePass: existing.adFreePass,
-            deletion: deletion,
-          ),
-        );
-      }
-      return deletion;
-    } catch (err) {
-      state.value = state.value.copyWith(lastError: friendlyErrorMessage(err));
-      rethrow;
-    } finally {
-      state.value = state.value.copyWith(busy: false);
-    }
-  }
-
-  Future<void> recoverAccount() async {
-    final override = debugRecoverAccountOverride;
     if (override != null) {
       await override();
+      await signOut();
       return;
     }
 
     if (!isBackendSupported) {
       throw StateError('Firebase backend is unavailable in this runtime.');
     }
+    if (!await ConnectivityHelper.hasInternet()) {
+      throw StateError('Connect to the internet to delete your account.');
+    }
+    final uid = state.value.signedInUid;
+    _deletingUid = uid;
     state.value = state.value.copyWith(busy: true, clearError: true);
     try {
-      await _functions.httpsCallable('recoverAccount').call<Map<String, dynamic>>();
-      final existing = state.value.profile;
-      if (existing != null) {
-        state.value = state.value.copyWith(
-          profile: UserAccountProfile(
-            uid: existing.uid,
-            accountCode: existing.accountCode,
-            email: existing.email,
-            displayName: existing.displayName,
-            authProvider: existing.authProvider,
-            createdAt: existing.createdAt,
-            lastLoginAt: existing.lastLoginAt,
-            coinBalance: existing.coinBalance,
-            totalCoinsPurchased: existing.totalCoinsPurchased,
-            totalCoinsSpent: existing.totalCoinsSpent,
-            adFreePass: existing.adFreePass,
-            deletion: AccountDeletionState(
-              status: DeletionStatus.none,
-              recoveredAt: DateTime.now(),
-            ),
-          ),
-        );
+      await _functions
+          .httpsCallable('requestAccountDeletion')
+          .call<Map<String, dynamic>>(<String, dynamic>{
+            'confirmationPhrase': 'delete',
+            'acknowledgedPermanentLoss': true,
+          });
+      await signOut();
+    } catch (err) {
+      final code = err is FirebaseFunctionsException ? err.code : '';
+      if (code == 'unauthenticated' || code == 'not-found') {
+        await signOut().catchError((Object _) {});
+        return;
       }
+      state.value = state.value.copyWith(lastError: friendlyErrorMessage(err));
+      rethrow;
+    } finally {
+      _deletingUid = null;
+      state.value = state.value.copyWith(busy: false);
+    }
+  }
+
+  Future<PlayPurchaseVerificationResult> verifyPlayPurchase({
+    required String productId,
+    required String purchaseToken,
+    String? orderId,
+  }) async {
+    final override = debugVerifyPlayPurchaseOverride;
+    if (override != null) {
+      return override(
+        productId: productId,
+        purchaseToken: purchaseToken,
+        orderId: orderId,
+      );
+    }
+
+    if (!isBackendSupported) {
+      throw StateError('Firebase backend is unavailable in this runtime.');
+    }
+    final current = state.value;
+    if (!current.isSignedIn) {
+      throw StateError('Sign in to verify Google Play purchases.');
+    }
+
+    state.value = state.value.copyWith(busy: true, clearError: true);
+    try {
+      final response = await _functions
+          .httpsCallable('verifyPlayPurchase')
+          .call<Map<String, dynamic>>(<String, dynamic>{
+            'productId': productId,
+            'purchaseToken': purchaseToken,
+            if (orderId != null && orderId.isNotEmpty) 'orderId': orderId,
+          });
+      final data = response.data;
+      if (state.value.signedInUid != current.signedInUid) {
+        throw StateError('Account changed during purchase verification.');
+      }
+      final balanceAfter = (data['balanceAfter'] as num?)?.toInt();
+      if (balanceAfter != null) {
+        _applyOptimisticCoinBalance(balanceAfter, deltaSpent: 0);
+      }
+      _purchasesDirty = true;
+      _transactionsDirty = true;
+      final currentUser = FirebaseAuth.instance.currentUser;
+      if (currentUser != null) {
+        await _fetchUserProfileDoc(currentUser).catchError((Object _) {});
+      }
+      return PlayPurchaseVerificationResult(
+        purchaseId: (data['purchaseId'] as String?) ?? '',
+        productId: (data['productId'] as String?) ?? productId,
+        granted: data['granted'] == true,
+        alreadyGranted: data['alreadyGranted'] == true,
+        restored: data['restored'] == true,
+        balanceAfter: balanceAfter,
+        status: data['status'] as String?,
+      );
     } catch (err) {
       state.value = state.value.copyWith(lastError: friendlyErrorMessage(err));
       rethrow;
@@ -962,9 +1210,13 @@ class AccountService {
     debugSignOutOverride = null;
     debugRefreshAccountOverride = null;
     debugSpendCoinsOverride = null;
-    debugCreditGameplayCoinsOverride = null;
+    debugDebitTransport = null;
     debugRequestDeletionOverride = null;
-    debugRecoverAccountOverride = null;
+    debugVerifyPlayPurchaseOverride = null;
+    _deletingUid = null;
+    debugLoadPurchasesOverride = null;
+    debugLoadTransactionsOverride = null;
+    _resetHistoryPaginationState();
     state.value = const AccountSnapshot();
     AdService.instance.syncPassEntitlement(
       pass: AdFreePassState.empty,

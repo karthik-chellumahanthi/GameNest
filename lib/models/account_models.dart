@@ -1,7 +1,5 @@
 /// Immutable models representing Firebase Auth + Firestore account state,
-/// Ad-Free Pass coverage, coin wallet transactions, and deletion cooldown.
-enum DeletionStatus { none, pending }
-
+/// Ad-Free Pass coverage, and coin wallet transactions.
 class PassPolicy {
   const PassPolicy({
     required this.includeCurrentAndFutureByDefault,
@@ -32,50 +30,6 @@ class PassPolicy {
   Map<String, dynamic> toJson() => {
         'includeCurrentAndFutureByDefault': includeCurrentAndFutureByDefault,
         'excludedGameIds': excludedGameIds,
-      };
-}
-
-class AccountDeletionState {
-  const AccountDeletionState({
-    required this.status,
-    this.requestedAt,
-    this.scheduledPurgeAt,
-    this.recoveredAt,
-  });
-
-  static const none = AccountDeletionState(status: DeletionStatus.none);
-
-  final DeletionStatus status;
-  final DateTime? requestedAt;
-  final DateTime? scheduledPurgeAt;
-  final DateTime? recoveredAt;
-
-  bool get isPending => status == DeletionStatus.pending;
-
-  Duration remainingCooldown([DateTime? now]) {
-    if (!isPending || scheduledPurgeAt == null) return Duration.zero;
-    final diff = scheduledPurgeAt!.difference(now ?? DateTime.now());
-    return diff.isNegative ? Duration.zero : diff;
-  }
-
-  factory AccountDeletionState.fromMap(Map<String, dynamic>? data) {
-    if (data == null) return none;
-    final statusRaw = data['status'];
-    final status =
-        statusRaw == 'pending' ? DeletionStatus.pending : DeletionStatus.none;
-    return AccountDeletionState(
-      status: status,
-      requestedAt: _parseTimestamp(data['requestedAt']),
-      scheduledPurgeAt: _parseTimestamp(data['scheduledPurgeAt']),
-      recoveredAt: _parseTimestamp(data['recoveredAt']),
-    );
-  }
-
-  Map<String, dynamic> toJson() => {
-        'status': isPending ? 'pending' : 'none',
-        'requestedAt': requestedAt?.millisecondsSinceEpoch,
-        'scheduledPurgeAt': scheduledPurgeAt?.millisecondsSinceEpoch,
-        'recoveredAt': recoveredAt?.millisecondsSinceEpoch,
       };
 }
 
@@ -119,8 +73,9 @@ class AdFreePassState {
 
   bool isActiveNow([DateTime? now]) {
     if (!isActive) return false;
-    if (expiresAt == null) return true;
-    return expiresAt!.isAfter(now ?? DateTime.now());
+    final expiry = expiresAt;
+    if (expiry == null) return passType == 'lifetime';
+    return expiry.isAfter(now ?? DateTime.now());
   }
 
   bool coversGame(String? gameId, {PassPolicy? policy, DateTime? now}) {
@@ -182,7 +137,6 @@ class UserAccountProfile {
     required this.totalCoinsPurchased,
     required this.totalCoinsSpent,
     required this.adFreePass,
-    required this.deletion,
   });
 
   final String uid;
@@ -196,7 +150,6 @@ class UserAccountProfile {
   final int totalCoinsPurchased;
   final int totalCoinsSpent;
   final AdFreePassState adFreePass;
-  final AccountDeletionState deletion;
 
   factory UserAccountProfile.fromMap(Map<String, dynamic> data, String uid) {
     final wallet = _asMap(data['wallet']);
@@ -212,7 +165,6 @@ class UserAccountProfile {
       totalCoinsPurchased: _asInt(wallet?['totalCoinsPurchased']),
       totalCoinsSpent: _asInt(wallet?['totalCoinsSpent']),
       adFreePass: AdFreePassState.fromMap(_asMap(data['adFreePass'])),
-      deletion: AccountDeletionState.fromMap(_asMap(data['deletion'])),
     );
   }
 }

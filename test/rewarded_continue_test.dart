@@ -1,3 +1,4 @@
+import 'reward_test_setup.dart';
 import 'dart:io';
 import 'dart:math';
 
@@ -32,6 +33,7 @@ class _SeededBlocks extends BlockBlast {
 }
 
 void main() {
+  configureRewardTests();
   TestWidgetsFlutterBinding.ensureInitialized();
   late SharedPreferences prefs;
   const classic = {'Mode': 'Classic'};

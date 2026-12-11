@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_nest/core/widgets/gameplay_banner_space.dart';
+import 'package:game_nest/services/ad_service.dart';
 
 void main() {
   testWidgets(
@@ -59,6 +60,15 @@ void main() {
         (w) => w is ColoredBox && w.color == Colors.black54,
       );
       expect(dimBox, findsOneWidget);
+      expect(tester.getBottomLeft(dimBox).dy, closeTo(bannerTop, 0.5));
+      final ads = AdService.instance;
+      addTearDown(() => ads.setBannersEnabled(true));
+      ads.setBannersEnabled(false);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(GameplayBannerSpace)).height, 0);
+      expect(tester.getBottomLeft(dimBox).dy, 740);
+      ads.setBannersEnabled(true);
+      await tester.pumpAndSettle();
       expect(tester.getBottomLeft(dimBox).dy, closeTo(bannerTop, 0.5));
 
       // Tapping outside AlertDialog on the dimmed area closes dismissible dialog.

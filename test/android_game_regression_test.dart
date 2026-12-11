@@ -1,3 +1,4 @@
+import 'reward_test_setup.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -69,6 +70,7 @@ int countSolutions(List<List<int>> grid) {
 }
 
 void main() {
+  configureRewardTests();
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 

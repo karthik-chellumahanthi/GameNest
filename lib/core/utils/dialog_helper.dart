@@ -131,17 +131,12 @@ class DialogHelper {
           return false;
         }
 
-        if (outcome.status == CoinSpendStatus.pendingDeletion ||
-            outcome.status == CoinSpendStatus.error) {
+        if (outcome.status == CoinSpendStatus.error) {
           await showGameplayDialog<void>(
             context: context,
             preserveBanner: preserveBanner,
             builder: (dialog) => AlertDialog(
-              title: Text(
-                outcome.status == CoinSpendStatus.pendingDeletion
-                    ? 'Account deletion pending'
-                    : 'Could not spend coins',
-              ),
+              title: const Text('Could not spend coins'),
               content: Text(
                 outcome.message ?? 'Please try again when ready.',
               ),
@@ -177,6 +172,7 @@ class DialogHelper {
       final navigator = Navigator.of(context);
       final route = DialogRoute<void>(
         context: context,
+        useSafeArea: !preserveBanner,
         barrierColor: preserveBanner ? Colors.transparent : null,
         barrierDismissible: false,
         builder: (dialogContext) {

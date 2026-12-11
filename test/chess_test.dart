@@ -1,3 +1,4 @@
+import 'reward_test_setup.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_nest/games/chess/chess_board.dart';
@@ -9,6 +10,7 @@ import 'package:game_nest/models/game_model.dart';
 import 'package:game_nest/screens/game_mode_screen.dart';
 
 void main() {
+  configureRewardTests();
   Future<void> play(WidgetTester tester, String from, String to) async {
     await tester.tap(find.byKey(ValueKey('chess_sq_$from')));
     await tester.pump();
@@ -203,6 +205,29 @@ void main() {
   });
 
   group('ChessGameScreen UI', () {
+    testWidgets('captured pieces stay in their strip on a narrow screen with large text', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 740);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(1.6)),
+          child: child!,
+        ),
+        home: const ChessGameScreen(gameMode: GameModeModel(mode: GameMode.friendMode)),
+      ));
+      await play(tester, 'e2', 'e4');
+      await play(tester, 'd7', 'd5');
+      await play(tester, 'e4', 'd5');
+      final strips = find.byWidgetPredicate((w) => w is SingleChildScrollView && w.scrollDirection == Axis.horizontal);
+      expect(strips, findsNWidgets(2));
+      final name = find.text('Player 1 (White)');
+      final before = tester.getTopLeft(name);
+      await tester.drag(strips.last, const Offset(-60, 0));
+      await tester.pump();
+      expect(tester.getTopLeft(name), before);
+      expect(tester.takeException(), isNull);
+    });
     testWidgets(
       '2 player mode supports moves, undo, flip, and back confirmation',
       (tester) async {

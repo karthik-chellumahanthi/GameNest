@@ -6,6 +6,27 @@ plugins {
     id("com.google.gms.google-services")
 }
 
+import java.io.FileInputStream
+import java.util.Properties
+
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+}
+
+val releaseStorePassword = keystoreProperties.getProperty("storePassword")?.trim().orEmpty()
+val releaseKeyPassword = keystoreProperties.getProperty("keyPassword")?.trim().orEmpty()
+val releaseKeyAlias = keystoreProperties.getProperty("keyAlias")?.trim().orEmpty()
+val releaseStoreFile = keystoreProperties.getProperty("storeFile")?.trim().orEmpty()
+val hasReleaseSigning =
+    releaseStoreFile.isNotEmpty() &&
+        releaseKeyAlias.isNotEmpty() &&
+        releaseStorePassword.isNotEmpty() &&
+        releaseKeyPassword.isNotEmpty() &&
+        releaseStorePassword != "YOUR_KEYSTORE_PASSWORD" &&
+        releaseKeyPassword != "YOUR_KEYSTORE_PASSWORD"
+
 android {
     namespace = "com.karthik.gamenest"
     compileSdk = flutter.compileSdkVersion
@@ -27,11 +48,26 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                storeFile = file(releaseStoreFile)
+                storePassword = releaseStorePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            } else if (gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }) {
+                throw GradleException(
+                    "Release signing is not configured. Replace YOUR_KEYSTORE_PASSWORD in android/key.properties first.",
+                )
+            }
         }
     }
 }

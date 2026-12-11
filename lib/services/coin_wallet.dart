@@ -74,25 +74,6 @@ class CoinWallet {
     _loaded = true;
   }
 
-  Future<void> credit(
-    int amount, {
-    String gameId = 'sky_dash',
-    String reason = 'gameplay_coin',
-  }) async {
-    if (amount <= 0) throw ArgumentError.value(amount, 'amount');
-    final snapshot = AccountService.instance.state.value;
-    if (snapshot.isSignedIn) {
-      await AccountService.instance.creditGameplayCoins(
-        amount: amount,
-        gameId: gameId,
-        reason: reason,
-      );
-      return;
-    }
-    if (!_isWidgetTest) return;
-    await _changeLocalForTest(amount);
-  }
-
   Future<CoinSpendOutcome> spendCoins({
     int amount = 5,
     String gameId = 'unknown',
@@ -103,7 +84,8 @@ class CoinWallet {
       return AccountService.instance
           .spendCoins(amount: amount, gameId: gameId, reason: reason)
           .then((outcome) {
-            if (outcome.succeeded && outcome.balanceAfter != null) {
+            if (AccountService.instance.state.value.signedInUid == snapshot.signedInUid &&
+                outcome.succeeded && outcome.balanceAfter != null) {
               _balance.value = outcome.balanceAfter!;
             }
             return outcome;
@@ -117,7 +99,7 @@ class CoinWallet {
         ),
       );
     }
-    return _changeLocalForTest(-amount).then(
+    return _spendLocalForTest(amount).then(
       (ok) => ok
           ? CoinSpendOutcome(
               status: CoinSpendStatus.success,
@@ -138,11 +120,12 @@ class CoinWallet {
     return outcome.succeeded;
   }
 
-  Future<bool> _changeLocalForTest(int amount) {
+  Future<bool> _spendLocalForTest(int amount) {
+    if (amount <= 0) throw ArgumentError.value(amount, 'amount');
     final write = _pending.then((_) async {
       await _read();
       final prefs = await SharedPreferences.getInstance();
-      final next = _balance.value + amount;
+      final next = _balance.value - amount;
       if (next < 0) return false;
       if (!await prefs.setInt(_key, next)) {
         throw StateError('Could not save coins');

@@ -1,4 +1,3 @@
-import '../../services/coin_wallet.dart';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import '../arcade/session.dart';
@@ -180,7 +179,6 @@ class SkyDash extends Session with RewardedContinue {
         if (dx * dx + dy * dy < (_birdR * 1.45) * (_birdR * 1.45)) {
           pipe.hasCoin = false;
           _coins += 1;
-          CoinWallet.instance.credit(1);
           _score += 2;
           record(_score);
         }
