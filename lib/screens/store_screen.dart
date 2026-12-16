@@ -17,6 +17,8 @@ class StoreScreen extends StatefulWidget {
 }
 
 class _StoreScreenState extends State<StoreScreen> {
+  bool _waitingForAccount = false;
+
   @override
   void initState() {
     super.initState();
@@ -63,9 +65,9 @@ class _StoreScreenState extends State<StoreScreen> {
 
       final signedIn = await showAuthDialog(
         context,
-        title: 'Save Purchases to Your Account',
+        title: 'Save your purchases',
         message:
-            'Create a free account or sign in to store your purchases, coins balance, and pass coverage in Firestore.',
+            'Use your GameNest account to keep your coins and passes across devices.',
         initialSignUp: true,
       );
       if (!signedIn || !context.mounted) return;
@@ -85,8 +87,28 @@ class _StoreScreenState extends State<StoreScreen> {
     required String displayPrice,
   }) async {
     final account = AccountService.instance.state.value;
-    final idLabel = account.accountCode.isNotEmpty
-        ? 'Account ID ${account.accountCode}'
+    final accounts = AccountService.instance;
+    if (accounts.accountDetailsPending) {
+      if (_waitingForAccount) return;
+      _waitingForAccount = true;
+      final bool ready;
+      try {
+        ready = await accounts.loadAccountDetails();
+      } finally {
+        _waitingForAccount = false;
+      }
+      if (!context.mounted || accounts.state.value.signedInUid != account.signedInUid) return;
+      if (!ready) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Couldn’t load your account. Tap the offer to retry.')),
+        );
+        return;
+      }
+    }
+    if (!context.mounted || ModalRoute.of(context)?.isCurrent == false) return;
+    final accountCode = accounts.state.value.accountCode;
+    final idLabel = accountCode.isNotEmpty
+        ? 'Account ID $accountCode'
         : 'your GameNest account';
 
     final result = await BillingService.instance.purchaseOffer(offer);
@@ -179,7 +201,6 @@ class _StoreScreenState extends State<StoreScreen> {
                         billing: billing,
                         onSignInTap: () => showAuthDialog(
                           context,
-                          title: 'Sign In or Create Account',
                           message:
                               'Link your Ad-Free Passes and Virtual Coins to your unique 10-digit Account ID.',
                           initialSignUp: true,

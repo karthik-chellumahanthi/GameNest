@@ -29,6 +29,9 @@ import 'package:game_nest/games/nonogram/nonogram.dart';
 import 'package:game_nest/games/checkers/checkers.dart';
 import 'package:game_nest/games/reversi/reversi.dart';
 import 'package:game_nest/games/sky_dash/sky_dash.dart';
+import 'package:game_nest/services/ad_service.dart';
+import 'package:game_nest/models/account_models.dart';
+import 'package:game_nest/core/widgets/gameplay_banner_space.dart';
 
 class _AlwaysDrop extends Fake implements Random {
   @override
@@ -54,6 +57,45 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     prefs = await SharedPreferences.getInstance();
   });
+  for (final (spec, aspect) in [(skyDashSpec, .72), (brickSpec, .74), (towerSpec, .78)]) {
+  testWidgets('${spec.id} fits proportionally on short and tall screens', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 590);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final ads = AdService.instance;
+    ads.resetForTest();
+    addTearDown(ads.resetForTest);
+    await tester.pumpWidget(MaterialApp(home: ArcadeScreen(spec)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Play'));
+    await tester.tap(find.text('Play'));
+    await tester.pump();
+    final board = find.byKey(ValueKey('board_${spec.id}'));
+    final original = tester.getRect(board);
+    expect(original.bottom, lessThanOrEqualTo(tester.getTopLeft(find.byType(GameplayBannerSpace)).dy + .01));
+    ads.syncPassEntitlement(
+      pass: AdFreePassState(
+        isActive: true, passType: 'lifetime', status: 'active',
+        autoRenewing: false, includeFutureGames: false,
+        coveredGameIds: [spec.id], excludedGameIds: const [],
+      ),
+      policy: PassPolicy.allowAll,
+    );
+    await tester.pump();
+    expect(original.width / original.height, closeTo(aspect, .001));
+    expect(tester.getSize(board).aspectRatio, closeTo(aspect, .001));
+    expect(tester.getRect(board).width, greaterThan(original.width));
+    ads.syncPassEntitlement(pass: AdFreePassState.empty, policy: PassPolicy.allowAll);
+    await tester.pump();
+    expect(tester.getRect(board), original);
+    tester.view.physicalSize = const Size(390, 980);
+    await tester.pump();
+    expect(tester.getSize(board).aspectRatio, closeTo(aspect, .001));
+    expect(tester.getSize(board).width, closeTo(374, .1));
+  });
+  }
+
   test('Snake Hard and Endless use the same pace and max cap as Medium', () {
     for (final (eaten, interval) in [(0, .22), (10, .195), (30, 1 / 6)]) {
       for (final mode in ['Medium', 'Hard', 'Endless']) {

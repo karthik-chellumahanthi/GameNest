@@ -9,7 +9,10 @@ import 'firebase_options.dart';
 import 'services/account_service.dart';
 import 'services/ad_service.dart';
 import 'services/billing_service.dart';
+import 'services/messaging_service.dart';
+import 'services/remote_config_service.dart';
 import 'screens/home_screen.dart';
+import 'widgets/remote_config_gate.dart';
 import 'games/memory/screens/memory_game_screen.dart';
 import 'games/chess/chess_game_screen.dart';
 import 'games/sudoku/screens/sudoku_screens.dart';
@@ -28,10 +31,15 @@ Future<void> main() async {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
     );
+    MessagingService.instance.registerBackgroundHandler();
   }
+  await RemoteConfigService.instance.initialize();
   await AccountService.instance.initialize();
   unawaited(BillingService.instance.initialize());
-  unawaited(AdService.instance.ensureInitialized());
+  unawaited(MessagingService.instance.initialize());
+  if (RemoteConfigService.instance.state.value.adsEnabled) {
+    unawaited(AdService.instance.ensureInitialized());
+  }
   runApp(const GameNestApp());
 }
 
@@ -43,9 +51,12 @@ class GameNestApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: MessagingService.instance.navigatorKey,
+      scaffoldMessengerKey: MessagingService.instance.scaffoldMessengerKey,
       title: 'GameNest',
       theme: AppTheme.lightTheme,
       debugShowCheckedModeBanner: false,
+      builder: (_, navigator) => RemoteConfigGate(child: navigator!),
       home: const HomeScreen(),
       routes: {
         for (final game in arcadeGames)

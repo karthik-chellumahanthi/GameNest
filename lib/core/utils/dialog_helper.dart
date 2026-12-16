@@ -53,6 +53,7 @@ class DialogHelper {
       var unavailable = false;
       while (true) {
         if (!context.mounted) return false;
+        final adsAllowed = AdService.instance.isRemoteAdsEnabled;
         String? choice = initialChoice;
         choice ??= await showGameplayDialog<String>(
           preserveBanner: preserveBanner,
@@ -61,7 +62,7 @@ class DialogHelper {
           builder: (dialog) => AlertDialog(
                 title: Text(unavailable ? 'No ad available' : title),
                 content: Text(
-                  unavailable
+                  unavailable || !adsAllowed
                       ? 'You can spend coins to get this reward.'
                       : message.replaceFirst(
                           'Watch an ad to ',
@@ -78,7 +79,7 @@ class DialogHelper {
                     onPressed: () => Navigator.pop(dialog, 'coins'),
                     child: const RewardCoinLabel(),
                   ),
-                  if (!unavailable)
+                  if (!unavailable && adsAllowed)
                     FilledButton.icon(
                       onPressed: () => Navigator.pop(dialog, 'ad'),
                       icon: const Icon(Icons.ondemand_video),

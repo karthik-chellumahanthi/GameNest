@@ -43,7 +43,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _requestedHistoryUid = null;
       return;
     }
-    if (_requestedHistoryUid == account.signedInUid) return;
+    if (account.profile == null || _requestedHistoryUid == account.signedInUid) return;
     _requestedHistoryUid = account.signedInUid;
     unawaited(AccountService.instance.ensureHistoryLoaded());
   }
@@ -112,9 +112,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   : _GuestProfileBody(
                       onOpenAuth: (initialSignUp) => showAuthDialog(
                         context,
-                        title: initialSignUp ? 'Create Account' : 'Sign In',
                         message:
-                            'Save your Virtual Coins, Ad-Free Passes, and purchase history across reinstalls and devices.',
+                            'Keep your coins, passes, and purchase history when you switch devices.',
                         initialSignUp: initialSignUp,
                       ),
                     ),
@@ -214,6 +213,14 @@ class _SignedInProfileBody extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
+        if (profile == null || AccountService.instance.accountSetupFailed)
+          ListTile(
+            title: Text(account.lastError ?? 'Loading account…'),
+            trailing: TextButton(
+              onPressed: () => AccountService.instance.loadAccountDetails(),
+              child: const Text('Retry'),
+            ),
+          ),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(20),

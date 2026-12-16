@@ -4,6 +4,7 @@ import 'package:game_nest/models/account_models.dart';
 import 'package:game_nest/screens/store_screen.dart';
 import 'package:game_nest/services/account_service.dart';
 import 'package:game_nest/services/billing_service.dart';
+import 'package:game_nest/services/remote_config_service.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -227,5 +228,29 @@ void main() {
       expect(find.text('Purchase canceled.'), findsOneWidget);
     },
   );
+
+  testWidgets('Maintenance blocks a new checkout and verifies an existing payment', (tester) async {
+    final billing = BillingService.instance;
+    AccountService.instance.setStateForTest(AccountSnapshot(
+      signedInUid: 'uid_billing_1', profile: _signedInProfile(),
+    ));
+    RemoteConfigService.instance.setStateForTest(const RemoteConfigSnapshot(maintenanceMode: true));
+    addTearDown(RemoteConfigService.instance.resetForTest);
+    billing.debugLaunchPurchaseOverride = (_) => throw StateError('Unexpected checkout');
+    expect(await billing.purchaseOffer(StoreOfferCatalog.byId('coins_100')!), BillingLaunchResult.failed);
+    var verified = false;
+    AccountService.instance.debugVerifyPlayPurchaseOverride = ({required productId, required purchaseToken, orderId}) async {
+      verified = true;
+      return PlayPurchaseVerificationResult(productId: productId, purchaseId: 'done', granted: true);
+    };
+    await billing.handlePurchaseUpdatesForTest([PurchaseDetails(
+      productID: 'coins_100', status: PurchaseStatus.purchased,
+      purchaseID: 'order', transactionDate: '1',
+      verificationData: PurchaseVerificationData(localVerificationData: '{}',
+        serverVerificationData: 'existing_payment', source: 'google_play'),
+    )]);
+    expect(verified, isTrue);
+    expect(billing.state.value.purchasePending, isFalse);
+  });
 }
 

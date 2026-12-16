@@ -242,6 +242,15 @@ test('overlapping refund notifications for the same coin purchase deduct coins o
 
     // A third sequential duplicate notification should also remain a no-op.
     await handlePlayRtdn.run(rtdnEvent);
+    const earlyToken = 'void_before_grant';
+    const earlyHash = crypto.createHash('sha256').update(earlyToken).digest('hex');
+    const earlyEvent = { data: { message: { json: {
+      voidedPurchaseNotification: { purchaseToken: earlyToken },
+    } } } };
+    await handlePlayRtdn.run(earlyEvent);
+    await handlePlayRtdn.run(earlyEvent);
+    assert.equal(fakeDb.store.get(`purchaseTokens/${earlyHash}`).status, 'revoked');
+    assert.equal(fakeDb.store.get(`purchaseTokens/${earlyHash}`).granted, false);
   } finally {
     delete require.cache[indexPath];
     delete admin.firestore;

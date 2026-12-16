@@ -1,0 +1,59 @@
+{
+  "parameters": {
+    "ads_enabled": {
+      "defaultValue": {
+        "value": "true"
+      },
+      "description": "Global switch to enable or disable GameNest banner and rewarded ads",
+      "valueType": "BOOLEAN"
+    },
+    "force_update": {
+      "defaultValue": {
+        "value": "false"
+      },
+      "description": "Require users below min_version to update before continuing",
+      "valueType": "BOOLEAN"
+    },
+    "latest_version": {
+      "defaultValue": {
+        "value": "1.0.0"
+      },
+      "description": "Latest app version published on Google Play",
+      "valueType": "STRING"
+    },
+    "maintenance_message": {
+      "defaultValue": {
+        "value": "Server maintenance in progress. Please try again later."
+      },
+      "description": "Message shown when maintenance_mode is enabled",
+      "valueType": "STRING"
+    },
+    "maintenance_mode": {
+      "defaultValue": {
+        "value": "false"
+      },
+      "description": "Temporarily lock app access for maintenance",
+      "valueType": "BOOLEAN"
+    },
+    "min_build": {
+      "defaultValue": { "value": "0" },
+      "description": "Minimum Android version code when force_update is enabled",
+      "valueType": "NUMBER"
+    },
+    "min_version": {
+      "defaultValue": {
+        "value": "1.0.0"
+      },
+      "description": "Minimum supported app version required to run GameNest",
+      "valueType": "STRING"
+    },
+    "playstore_url": {
+      "defaultValue": {
+        "value": "https://play.google.com/store/apps/details?id=com.karthik.gamenest"
+      },
+      "description": "Link to Google Play Store",
+      "valueType": "STRING"
+    }
+  }
+}
+

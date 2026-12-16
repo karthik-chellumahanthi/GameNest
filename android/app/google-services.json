@@ -14,11 +14,35 @@
       },
       "oauth_client": [
         {
+          "client_id": "724545657409-0h0i68c0g1dih5c5rikb7jmlajosu8di.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.karthik.gamenest",
+            "certificate_hash": "73bba127a65183666c1ad1a3b4ca0b8fd81c9629"
+          }
+        },
+        {
           "client_id": "724545657409-27cten2t2j5419i3meh879pdnfufuoc6.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
             "package_name": "com.karthik.gamenest",
             "certificate_hash": "2dbc20dab9506e1ff614a04639f81d5abf7ffb85"
+          }
+        },
+        {
+          "client_id": "724545657409-oc5o0obt1muucq1usa5krc79vmgqfsgb.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.karthik.gamenest",
+            "certificate_hash": "16de62b9d8b658cba9fa1124d20908d654cafa28"
+          }
+        },
+        {
+          "client_id": "724545657409-vtqgvq16gipbgj1d9r4r7do9653lofkg.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.karthik.gamenest",
+            "certificate_hash": "4a0049ca7077c7619cc3495e50032082305c5887"
           }
         },
         {

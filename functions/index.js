@@ -3,6 +3,7 @@ const { rewardPrice, shouldApplySubscription, matchesRewardDebit, isSubscription
 const { setGlobalOptions } = require('firebase-functions/v2');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onMessagePublished } = require('firebase-functions/v2/pubsub');
+const { onDocumentCreated } = require('firebase-functions/v2/firestore');
 const admin = require('firebase-admin');
 
 setGlobalOptions({ region: 'asia-south1' });
@@ -180,12 +181,25 @@ async function purgeSingleUser(uid, accountCode) {
   const userRef = db.collection('users').doc(uid);
   await deleteCollectionInBatches(userRef.collection('purchases'));
   await deleteCollectionInBatches(userRef.collection('coinTransactions'));
-  await userRef.delete().catch(() => {});
-
-  if (typeof accountCode === 'string' && /^[0-9]{10}$/.test(accountCode)) {
-    await db.collection('accountCodes').doc(accountCode).delete().catch(() => {});
-  }
+  await db.runTransaction(async (tx) => {
+    if (typeof accountCode === 'string' && /^[0-9]{10}$/.test(accountCode)) {
+      const codeRef = db.collection('accountCodes').doc(accountCode);
+      if ((await tx.get(codeRef)).data()?.uid === uid) tx.delete(codeRef);
+    }
+    tx.delete(userRef);
+    tx.delete(db.collection('accountDeletionJobs').doc(uid));
+  });
 }
+
+// The request also runs cleanup immediately. Retried deliveries can safely
+// finish the same job if the caller disconnects or the function stops.
+exports.finishAccountDeletion = onDocumentCreated(
+  { document: 'accountDeletionJobs/{uid}', retry: true },
+  async (event) => {
+    if (!(await event.data.ref.get()).exists) return;
+    await purgeSingleUser(event.params.uid, event.data.data().accountCode);
+  },
+);
 
 /**
  * Ensures the signed-in Firebase Auth user has a Firestore user document with
@@ -253,6 +267,12 @@ exports.ensureUserAccount = onCall(async (request) => {
       };
     }
 
+    // The first Auth lookup may predate a concurrent deletion. Reading the
+    // job and user in this transaction also makes Firestore retry on conflict.
+    if ((await tx.get(db.collection('accountDeletionJobs').doc(uid))).exists) {
+      throw new HttpsError('failed-precondition', 'Account deletion is in progress.');
+    }
+    await admin.auth().getUser(uid);
     let accountCode = null;
     for (let attempt = 0; attempt < 15; attempt++) {
       const candidate = generateTenDigitCode();
@@ -431,6 +451,7 @@ exports.requestAccountDeletion = onCall(async (request) => {
   const userSnap = await userRef.get();
   const accountCode = userSnap.exists ? userSnap.data()?.accountCode : null;
 
+  await db.collection('accountDeletionJobs').doc(uid).set({ accountCode: accountCode ?? null }, { merge: true });
   await purgeSingleUser(uid, accountCode);
   return { deleted: true };
 });
@@ -816,6 +837,9 @@ exports.verifyPlayPurchase = onCall(async (request) => {
   const tokenHash = hashPurchaseToken(purchaseToken);
   const tokenRef = db.collection('purchaseTokens').doc(tokenHash);
   const existingTokenSnap = await tokenRef.get();
+  if (existingTokenSnap.data()?.status === 'revoked') {
+    throw new HttpsError('failed-precondition', 'This purchase has been revoked.');
+  }
   if (existingTokenSnap.exists && existingTokenSnap.data()?.uid !== uid) {
     throw new HttpsError(
       'already-exists',
@@ -873,6 +897,9 @@ exports.verifyPlayPurchase = onCall(async (request) => {
 
       const tokenSnap = await tx.get(tokenRef);
       const existingToken = tokenSnap.exists ? tokenSnap.data() : null;
+      if (existingToken?.status === 'revoked') {
+        throw new HttpsError('failed-precondition', 'This purchase has been revoked.');
+      }
       if (existingToken && existingToken.uid !== uid) {
         throw new HttpsError(
           'already-exists',
@@ -969,6 +996,9 @@ exports.verifyPlayPurchase = onCall(async (request) => {
 
     const tokenSnap = await tx.get(tokenRef);
     const existingToken = tokenSnap.exists ? tokenSnap.data() : null;
+    if (existingToken?.status === 'revoked') {
+      throw new HttpsError('failed-precondition', 'This purchase has been revoked.');
+    }
     if (existingToken && existingToken.uid !== uid) {
       throw new HttpsError(
         'already-exists',
@@ -1079,7 +1109,10 @@ async function handleVoidedPurchaseRtdn(voided) {
 
   await db.runTransaction(async (tx) => {
     const tokenSnap = await tx.get(tokenRef);
-    if (!tokenSnap.exists) return;
+    if (!tokenSnap.exists) {
+      tx.set(tokenRef, { granted: false, status: 'revoked', updatedAt: Timestamp.now() });
+      return;
+    }
 
     const tokenData = tokenSnap.data();
     if (tokenData?.status === 'revoked') return;

@@ -42,7 +42,10 @@ class AdService {
 
   AdFreePassState _activePass = AdFreePassState.empty;
   PassPolicy _passPolicy = PassPolicy.allowAll;
+  bool _remoteAdsEnabled = true;
   String? _activeGameId;
+
+  bool get isRemoteAdsEnabled => _remoteAdsEnabled;
 
   String? get activeGameId => _activeGameId;
 
@@ -84,6 +87,7 @@ class AdService {
 
   bool get canAttemptRewardedLoad =>
       debugShowRewardedOverride == null &&
+      _remoteAdsEnabled &&
       isSupported &&
       !hasReadyRewardedAd &&
       !_isShowingFullScreenAd;
@@ -108,6 +112,14 @@ class AdService {
     }
   }
 
+  /// Syncs the global Remote Config `ads_enabled` toggle.
+  void syncRemoteAdsEnabled(bool enabled) {
+    if (_remoteAdsEnabled != enabled) {
+      _remoteAdsEnabled = enabled;
+      _passRevision.value++;
+    }
+  }
+
   /// Syncs the current user's Ad-Free Pass entitlement and global exclusions.
   void syncPassEntitlement({
     required AdFreePassState pass,
@@ -125,7 +137,7 @@ class AdService {
 
   /// Returns true when banner ads should be shown for [gameId].
   bool isBannerEnabledForGame([String? gameId]) {
-    if (!_bannersEnabled.value) return false;
+    if (!_bannersEnabled.value || !_remoteAdsEnabled) return false;
     final target = gameId ?? _activeGameId;
     return !_activePass.coversGame(target, policy: _passPolicy);
   }
@@ -203,7 +215,9 @@ class AdService {
     final override = debugShowRewardedOverride;
     if (override != null) return override();
 
-    if (!isSupported || _isShowingFullScreenAd) return false;
+    if (!_remoteAdsEnabled || !isSupported || _isShowingFullScreenAd) {
+      return false;
+    }
     if (!await ensureInitialized()) return false;
 
     final ad = _rewardedAd ?? await preloadRewardedAd();
@@ -260,6 +274,7 @@ class AdService {
     debugReadyRewardedOverride = null;
     debugIsShowingAdOverride = null;
     _bannersEnabled.value = true;
+    _remoteAdsEnabled = true;
     _activePass = AdFreePassState.empty;
     _passPolicy = PassPolicy.allowAll;
     _activeGameId = null;
@@ -295,6 +310,27 @@ class _GameplayBannerAdState extends State<GameplayBannerAd> {
   int? _loadedWidth;
   Orientation? _loadedOrientation;
   int _loadGeneration = 0;
+  Timer? _retryTimer;
+  int _retrySeconds = 10;
+
+  void _retryLater(int generation) {
+    if (!mounted || generation != _loadGeneration || _retryTimer != null) return;
+    _retryTimer = Timer(Duration(seconds: _retrySeconds), () {
+      _retryTimer = null;
+      if (!mounted || generation != _loadGeneration ||
+          !AdService.instance.isBannerEnabledForGame(widget.gameId)) {
+        return;
+      }
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+          ModalRoute.of(context)?.isCurrent == false || !TickerMode.valuesOf(context).enabled) {
+        _retryLater(generation);
+        return;
+      }
+      _loadedWidth = null;
+      _loadIfNeeded();
+    });
+    _retrySeconds = min(120, _retrySeconds * 2);
+  }
 
   @override
   void initState() {
@@ -321,6 +357,8 @@ class _GameplayBannerAdState extends State<GameplayBannerAd> {
   }
 
   void _disposeBanner() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
     _loadGeneration++;
     final previous = _bannerAd;
     _bannerAd = null;
@@ -346,13 +384,20 @@ class _GameplayBannerAdState extends State<GameplayBannerAd> {
     _loadedWidth = width;
     _loadedOrientation = orientation;
     _disposeBanner();
-    unawaited(_loadBanner(_loadGeneration, width));
+    final generation = _loadGeneration;
+    unawaited(_loadBanner(generation, width).catchError((Object _) {
+      _retryLater(generation);
+    }));
   }
 
   Future<void> _loadBanner(int generation, int width) async {
     final service = AdService.instance;
     final unitId = service.bannerAdUnitId;
-    if (unitId == null || !await service.ensureInitialized()) return;
+    if (unitId == null) return;
+    if (!await service.ensureInitialized()) {
+      _retryLater(generation);
+      return;
+    }
     if (!mounted ||
         generation != _loadGeneration ||
         !service.isBannerEnabledForGame(widget.gameId)) {
@@ -389,6 +434,7 @@ class _GameplayBannerAdState extends State<GameplayBannerAd> {
             return;
           }
           setState(() {
+            _retrySeconds = 10;
             _bannerAd = loadedAd;
             _displaySize = actual;
             _isLoaded = true;
@@ -396,6 +442,7 @@ class _GameplayBannerAdState extends State<GameplayBannerAd> {
         },
         onAdFailedToLoad: (ad, _) {
           ad.dispose();
+          _retryLater(generation);
         },
       ),
     );

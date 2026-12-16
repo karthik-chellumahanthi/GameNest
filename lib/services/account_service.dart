@@ -18,6 +18,16 @@ import 'ad_service.dart';
 
 enum GoogleSignInOutcome { signedIn, canceled }
 
+Future<T> _timeAccountStep<T>(String step, Future<T> Function() run) async {
+  if (kReleaseMode) return run();
+  final timer = Stopwatch()..start();
+  try {
+    return await run();
+  } finally {
+    debugPrint('GameNest sign-in • $step • ${timer.elapsedMilliseconds} ms');
+  }
+}
+
 enum CoinSpendStatus {
   success,
   notSignedIn,
@@ -241,8 +251,10 @@ class AccountService {
 
   Future<void>? _initFuture;
   Future<void>? _googleInitFuture;
+  Future<void>? _provisioningFuture;
+  int _sessionGeneration = 0;
+  bool _accountSetupFailed = false;
   bool _googleInitialized = false;
-  bool _provisioningInFlight = false;
   String? _deletingUid;
   Timer? _expiryTimer;
 
@@ -336,6 +348,9 @@ class AccountService {
 
   void _attachUserSession(User user, {required bool ensureServer}) {
     if (FirebaseAuth.instance.currentUser?.uid != user.uid) return;
+    _sessionGeneration++;
+    _accountSetupFailed = false;
+    _provisioningFuture = null;
     _cancelFirestoreListeners();
     _resetHistoryPaginationState();
     if (state.value.signedInUid != user.uid) {
@@ -352,11 +367,12 @@ class AccountService {
       clearError: true,
     );
 
+    final generation = _sessionGeneration;
     final firestore = FirebaseFirestore.instance;
 
     _policySub = firestore.doc('appConfig/passPolicy').snapshots().listen(
       (snap) {
-        if (state.value.signedInUid != user.uid || (!snap.exists && snap.metadata.isFromCache)) return;
+        if (generation != _sessionGeneration || (!snap.exists && snap.metadata.isFromCache)) return;
         final policy = snap.exists
             ? PassPolicy.fromMap(snap.data())
             : PassPolicy.allowAll;
@@ -369,11 +385,12 @@ class AccountService {
 
     _userSub = firestore.collection('users').doc(user.uid).snapshots().listen(
       (snap) {
-        if (state.value.signedInUid != user.uid) return;
+        if (generation != _sessionGeneration) return;
         if (!snap.exists || snap.data() == null) {
           if (_deletingUid == user.uid) return;
           // Wait for non-cached confirmation unless explicit sign-in/up requested provisioning.
-          if ((ensureServer || !snap.metadata.isFromCache) && !_provisioningInFlight) {
+          if ((ensureServer || !snap.metadata.isFromCache) &&
+              _provisioningFuture == null) {
             unawaited(_ensureServerAccountIfOnline());
           }
           return;
@@ -391,6 +408,7 @@ class AccountService {
         unawaited(_persistOfflinePassCache());
       },
       onError: (Object err) {
+        if (generation != _sessionGeneration) return;
         state.value = state.value.copyWith(
           lastError: friendlyErrorMessage(err),
         );
@@ -399,6 +417,9 @@ class AccountService {
   }
 
   void _detachUserSession() {
+    _sessionGeneration++;
+    _accountSetupFailed = false;
+    _provisioningFuture = null;
     _cancelFirestoreListeners();
     _resetHistoryPaginationState();
     _expiryTimer?.cancel();
@@ -514,36 +535,47 @@ class AccountService {
 
   Future<void> _ensureServerAccountIfOnline() async {
     if (!isBackendSupported) return;
-    if (!await ConnectivityHelper.hasInternet()) return;
-    await _ensureServerAccount();
+    final generation = _sessionGeneration;
+    if (!await ConnectivityHelper.hasInternet() || generation != _sessionGeneration) return;
+    await loadAccountDetails();
   }
 
-  Future<void> _ensureServerAccount() async {
-    if (!isBackendSupported || _provisioningInFlight) return;
+  Future<void> _ensureServerAccount() {
+    final existing = _provisioningFuture;
+    if (existing != null) return existing;
+    if (!isBackendSupported) return Future.value();
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
+    if (user == null) return Future.value();
 
-    _provisioningInFlight = true;
-    try {
-      await _functions
-          .httpsCallable('ensureUserAccount')
-          .call<Map<String, dynamic>>(<String, dynamic>{
-            'appVersion': _appVersion,
-          })
-          .timeout(const Duration(seconds: 15));
+    final future = _runEnsureServerAccount(user, _sessionGeneration);
+    _provisioningFuture = future;
+    return future.whenComplete(() {
+      if (identical(_provisioningFuture, future)) {
+        _provisioningFuture = null;
+      }
+    });
+  }
 
-      await _fetchUserProfileDoc(user);
-    } finally {
-      _provisioningInFlight = false;
+  Future<void> _runEnsureServerAccount(User user, int generation) async {
+    await _timeAccountStep('account setup', () => _functions
+        .httpsCallable('ensureUserAccount')
+        .call<Map<String, dynamic>>(<String, dynamic>{
+          'appVersion': _appVersion,
+        })
+        .timeout(const Duration(seconds: 15)));
+
+    if (generation == _sessionGeneration && state.value.profile == null) {
+      await _timeAccountStep('profile read', () => _fetchUserProfileDoc(user));
     }
   }
 
   Future<void> _fetchUserProfileDoc(User user) async {
+    final generation = _sessionGeneration;
     final userDoc = await FirebaseFirestore.instance
         .collection('users')
         .doc(user.uid)
         .get();
-    if (state.value.signedInUid == user.uid && userDoc.exists && userDoc.data() != null) {
+    if (generation == _sessionGeneration && state.value.signedInUid == user.uid && userDoc.exists && userDoc.data() != null) {
       final profile = UserAccountProfile.fromMap(userDoc.data()!, user.uid);
       state.value = state.value.copyWith(
         profile: profile,
@@ -556,6 +588,43 @@ class AccountService {
       unawaited(_persistOfflinePassCache());
     }
   }
+
+  void _finishAuthentication(User user) {
+    if (FirebaseAuth.instance.currentUser?.uid != user.uid) {
+      throw StateError('Your account changed. Please sign in again.');
+    }
+    if (state.value.signedInUid != user.uid || _userSub == null) {
+      _attachUserSession(user, ensureServer: true);
+    }
+    unawaited(loadAccountDetails());
+  }
+
+  Future<bool> loadAccountDetails() async {
+    final generation = _sessionGeneration;
+    try {
+      await _ensureServerAccount();
+      if (generation != _sessionGeneration) return false;
+      if (state.value.profile == null) {
+        throw StateError('Account details are unavailable. Please try again.');
+      }
+      if (_accountSetupFailed) {
+        _accountSetupFailed = false;
+        state.value = state.value.copyWith(clearError: true);
+      }
+      return true;
+    } catch (err) {
+      if (generation == _sessionGeneration) {
+        _accountSetupFailed = true;
+        state.value = state.value.copyWith(lastError: friendlyErrorMessage(err));
+      }
+      return false;
+    }
+  }
+
+  bool get accountDetailsPending =>
+      _accountSetupFailed || _provisioningFuture != null || state.value.profile == null;
+
+  bool get accountSetupFailed => _accountSetupFailed;
 
   Future<void> signInWithEmail({
     required String email,
@@ -572,13 +641,12 @@ class AccountService {
 
     state.value = state.value.copyWith(busy: true, clearError: true);
     try {
-      final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(
+      final cred = await _timeAccountStep('email authentication', () => FirebaseAuth.instance.signInWithEmailAndPassword(
         email: email.trim(),
         password: password,
-      );
+      ));
       if (cred.user != null) {
-        _attachUserSession(cred.user!, ensureServer: true);
-        await _ensureServerAccount();
+        _finishAuthentication(cred.user!);
       }
     } catch (err) {
       state.value = state.value.copyWith(lastError: friendlyErrorMessage(err));
@@ -613,10 +681,8 @@ class AccountService {
         await cred.user!.updateDisplayName(cleanName);
         await cred.user!.reload();
       }
-      final current = FirebaseAuth.instance.currentUser ?? cred.user;
-      if (current != null) {
-        _attachUserSession(current, ensureServer: true);
-        await _ensureServerAccount();
+      if (cred.user != null) {
+        _finishAuthentication(cred.user!);
       }
     } catch (err) {
       state.value = state.value.copyWith(lastError: friendlyErrorMessage(err));
@@ -650,21 +716,26 @@ class AccountService {
     state.value = state.value.copyWith(busy: true, clearError: true);
     try {
       await _ensureGoogleInitialized();
-      final googleUser = await GoogleSignIn.instance.authenticate();
+      final googleUser = await _timeAccountStep('Google account selection', () => GoogleSignIn.instance.authenticate());
       final idToken = googleUser.authentication.idToken;
       if (idToken == null || idToken.isEmpty) {
         throw StateError('Google sign-in did not return an ID token.');
       }
 
       final credential = GoogleAuthProvider.credential(idToken: idToken);
-      final cred = await FirebaseAuth.instance.signInWithCredential(credential);
+      final cred = await _timeAccountStep('Firebase Google authentication', () => FirebaseAuth.instance.signInWithCredential(credential));
       if (cred.user != null) {
-        _attachUserSession(cred.user!, ensureServer: true);
-        await _ensureServerAccount();
+        _finishAuthentication(cred.user!);
       }
       return GoogleSignInOutcome.signedIn;
     } on GoogleSignInException catch (err) {
-      if (err.code == GoogleSignInExceptionCode.canceled) {
+      if (kDebugMode) {
+        debugPrint(
+          'Google sign-in exception (${err.code.name}): ${err.description ?? ''} ${err.details ?? ''}',
+        );
+      }
+      if (err.code == GoogleSignInExceptionCode.canceled &&
+          isUserCanceledGoogleSignIn(err)) {
         return GoogleSignInOutcome.canceled;
       }
       state.value = state.value.copyWith(lastError: friendlyErrorMessage(err));
@@ -713,9 +784,10 @@ class AccountService {
       return;
     }
     if (!isBackendSupported || !state.value.isSignedIn) return;
+    final generation = _sessionGeneration;
     state.value = state.value.copyWith(busy: true, clearError: true);
     try {
-      await _ensureServerAccount();
+      if (!await loadAccountDetails() || generation != _sessionGeneration) return;
       _purchasesDirty = true;
       _transactionsDirty = true;
       if (includeHistory) {
@@ -725,10 +797,13 @@ class AccountService {
         ]);
       }
     } catch (err) {
-      state.value = state.value.copyWith(lastError: friendlyErrorMessage(err));
-      rethrow;
+      if (generation == _sessionGeneration) {
+        state.value = state.value.copyWith(lastError: friendlyErrorMessage(err));
+      }
     } finally {
-      state.value = state.value.copyWith(busy: false);
+      if (generation == _sessionGeneration) {
+        state.value = state.value.copyWith(busy: false);
+      }
     }
   }
 
@@ -1165,6 +1240,35 @@ class AccountService {
     }
   }
 
+  /// Returns true when a [GoogleSignInExceptionCode.canceled] exception appears
+  /// to reflect a genuine user dismissal rather than a Play Services/OAuth error
+  /// surfaced as cancellation.
+  @visibleForTesting
+  static bool isUserCanceledGoogleSignIn(GoogleSignInException error) {
+    if (error.code != GoogleSignInExceptionCode.canceled) return false;
+    final desc = error.description?.trim().toLowerCase() ?? '';
+    if (desc.isEmpty) return true;
+    const errorIndicators = <String>[
+      'developer',
+      '28444',
+      'config',
+      'verified',
+      'credential',
+      'network',
+      'play services',
+      'apiexception',
+      'permission',
+      'disabled',
+      'internal error',
+      'client',
+      'reauth',
+    ];
+    for (final indicator in errorIndicators) {
+      if (desc.contains(indicator)) return false;
+    }
+    return desc.contains('cancel');
+  }
+
   static String friendlyErrorMessage(Object error) {
     if (error is FirebaseAuthException) {
       switch (error.code) {
@@ -1182,16 +1286,52 @@ class AccountService {
           return 'Too many attempts. Please try again in a moment.';
         case 'network-request-failed':
           return 'Network error. Please check your internet connection.';
+        case 'operation-not-allowed':
+          return 'Google sign-in is not enabled on Firebase right now.';
+        case 'account-exists-with-different-credential':
+          return 'An account already exists with this email using another sign-in method. Sign in with Email & Password instead.';
+        case 'user-disabled':
+          return 'This account has been disabled.';
       }
-      return error.message ?? 'Authentication failed.';
+      final msg = error.message?.trim() ?? '';
+      return msg.isNotEmpty ? msg : 'Authentication failed (${error.code}).';
     }
     if (error is FirebaseFunctionsException) {
-      return error.message ?? 'Server request failed (${error.code}).';
+      final msg = error.message?.trim() ?? '';
+      return msg.isNotEmpty ? msg : 'Server request failed (${error.code}).';
     }
     if (error is GoogleSignInException) {
-      return error.description ?? 'Google sign-in failed.';
+      final desc = error.description?.trim() ?? '';
+      if (desc.toLowerCase().contains('account reauth failed')) {
+        return 'Google couldn’t verify this account. Open your Google account in Android Settings and sign in again if prompted, then retry here.';
+      }
+      switch (error.code) {
+        case GoogleSignInExceptionCode.clientConfigurationError:
+        case GoogleSignInExceptionCode.providerConfigurationError:
+          final suffix = desc.isNotEmpty ? ' ($desc)' : '';
+          return 'Google Sign-In is unavailable for this build configuration$suffix. Please update Google Play Services or use Email & Password.';
+        case GoogleSignInExceptionCode.uiUnavailable:
+          return 'Google Sign-In prompt could not open right now. Please try again.';
+        case GoogleSignInExceptionCode.interrupted:
+          return 'Google Sign-In was interrupted. Please try again.';
+        case GoogleSignInExceptionCode.unknownError:
+          if (desc.toLowerCase().contains('no credential')) {
+            return 'No Google account could be used on this device. Check that a Google account is signed in in Settings and Google Play Services is updated, or use Email & Password.';
+          }
+          return desc.isNotEmpty
+              ? desc
+              : 'Google sign-in failed. Please try again or use Email & Password.';
+        case GoogleSignInExceptionCode.canceled:
+        case GoogleSignInExceptionCode.userMismatch:
+          return desc.isNotEmpty
+              ? desc
+              : 'Google sign-in failed (${error.code.name}).';
+      }
     }
-    return error.toString().replaceFirst('Bad state: ', '');
+    final fallback = error.toString().replaceFirst('Bad state: ', '').trim();
+    return fallback.isNotEmpty
+        ? fallback
+        : 'Something went wrong. Please try again.';
   }
 
   @visibleForTesting
@@ -1214,6 +1354,7 @@ class AccountService {
     debugRequestDeletionOverride = null;
     debugVerifyPlayPurchaseOverride = null;
     _deletingUid = null;
+    _provisioningFuture = null;
     debugLoadPurchasesOverride = null;
     debugLoadTransactionsOverride = null;
     _resetHistoryPaginationState();

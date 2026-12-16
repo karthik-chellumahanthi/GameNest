@@ -9,6 +9,8 @@ import 'package:game_nest/screens/store_screen.dart';
 import 'package:game_nest/services/account_service.dart';
 import 'package:game_nest/services/ad_service.dart';
 import 'package:game_nest/services/coin_wallet.dart';
+import 'package:game_nest/widgets/auth_dialog.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 UserAccountProfile _sampleProfile({
@@ -62,6 +64,30 @@ void main() {
     expect((await spend()).balanceAfter, 15);
     expect(ids[0], ids[1]);
     expect(ids[2], isNot(ids[1]));
+  });
+
+  testWidgets('Signed-in profile shows loading until account details arrive', (tester) async {
+    final accounts = AccountService.instance;
+    accounts.setStateForTest(AccountSnapshot(signedInUid: 'uid_test_1'));
+    await tester.pumpWidget(const MaterialApp(home: ProfileScreen()));
+    expect(find.text('Loading account…'), findsOneWidget);
+    expect(accounts.accountDetailsPending, isTrue);
+    accounts.setStateForTest(AccountSnapshot(signedInUid: 'uid_test_1', profile: _sampleProfile()));
+    await tester.pumpAndSettle();
+    expect(find.text('Loading account…'), findsNothing);
+    expect(accounts.accountDetailsPending, isFalse);
+  });
+
+  test('Missing profile keeps checkout gated until a successful retry', () async {
+    final accounts = AccountService.instance;
+    accounts.setStateForTest(AccountSnapshot(signedInUid: 'uid_test_1'));
+    expect(await accounts.loadAccountDetails(), isFalse);
+    expect(accounts.accountSetupFailed, isTrue);
+    expect(accounts.state.value.signedInUid, 'uid_test_1');
+    accounts.setStateForTest(AccountSnapshot(signedInUid: 'uid_test_1', profile: _sampleProfile()));
+    expect(await accounts.loadAccountDetails(), isTrue);
+    expect(accounts.accountDetailsPending, isFalse);
+    expect(accounts.state.value.lastError, isNull);
   });
 
   test('AdFreePassState handles current, future, expired, and excluded games', () {
@@ -148,6 +174,17 @@ void main() {
     );
 
     expect(find.byKey(const Key('fake_banner')), findsOneWidget);
+    final separator = find.descendant(
+      of: find.byType(GameplayBannerSpace),
+      matching: find.byWidgetPredicate((widget) {
+        if (widget is! DecoratedBox) return false;
+        final decoration = widget.decoration;
+        if (decoration is! BoxDecoration) return false;
+        final border = decoration.border;
+        return border is Border && border.top.style == BorderStyle.solid;
+      }),
+    );
+    expect(separator, findsOneWidget);
     expect(tester.getSize(find.byType(GameplayBannerSpace)).height, greaterThan(0));
 
     AccountService.instance.setStateForTest(
@@ -183,6 +220,7 @@ void main() {
     await tester.pump();
     expect(find.byKey(const Key('fake_banner')), findsNothing);
     expect(tester.getSize(find.byType(GameplayBannerSpace)).height, 0);
+    expect(separator, findsNothing);
 
     // Developer excluding 'chess' in appConfig/passPolicy restores its banner.
     AccountService.instance.setStateForTest(
@@ -195,6 +233,7 @@ void main() {
     );
     await tester.pump();
     expect(find.byKey(const Key('fake_banner')), findsOneWidget);
+    expect(separator, findsOneWidget);
   });
 
   testWidgets('Store guest tap opens auth gate with Google, Email, and Forgot Password', (
@@ -548,5 +587,121 @@ void main() {
       expect(find.text('Load more activity'), findsNothing);
     },
   );
+
+  test('GoogleSignIn cancellation helper and friendlyErrorMessage handle edge cases', () {
+    expect(
+      AccountService.isUserCanceledGoogleSignIn(
+        const GoogleSignInException(
+          code: GoogleSignInExceptionCode.canceled,
+          description: 'activity is cancelled by the user.',
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      AccountService.isUserCanceledGoogleSignIn(
+        const GoogleSignInException(
+          code: GoogleSignInExceptionCode.canceled,
+          description: '[28444] Developer console is not set up correctly.',
+        ),
+      ),
+      isFalse,
+    );
+
+    expect(
+      AccountService.friendlyErrorMessage(
+        const GoogleSignInException(
+          code: GoogleSignInExceptionCode.unknownError,
+          description: 'No credential available: empty',
+        ),
+      ),
+      contains('No Google account could be used on this device'),
+    );
+    expect(
+      AccountService.friendlyErrorMessage(
+        const GoogleSignInException(
+          code: GoogleSignInExceptionCode.providerConfigurationError,
+          description: '   ',
+        ),
+      ),
+      contains('unavailable for this build configuration'),
+    );
+  });
+
+  testWidgets('Account form stays usable on a narrow phone with the keyboard open', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetViewInsets);
+
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(1.4)),
+        child: child!,
+      ),
+      home: Builder(builder: (context) => TextButton(
+        onPressed: () => showAuthDialog(context),
+        child: const Text('Open account'),
+      )),
+    ));
+    await tester.tap(find.text('Open account'));
+    await tester.pumpAndSettle();
+    final submit = find.widgetWithText(FilledButton, 'Create Account');
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(find.text('Please enter a valid email address.'), findsOneWidget);
+  });
+
+  testWidgets('AuthDialog informs user when Google Sign-In cancels or throws', (
+    tester,
+  ) async {
+    AccountService.instance.debugSignInWithGoogleOverride =
+        () async => GoogleSignInOutcome.canceled;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showAuthDialog(context),
+            child: const Text('Open Auth'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open Auth'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Continue with Google'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Google sign-in did not complete'),
+      findsOneWidget,
+    );
+
+    AccountService.instance.debugSignInWithGoogleOverride = () async =>
+        throw const GoogleSignInException(
+          code: GoogleSignInExceptionCode.unknownError,
+          description: 'No credential available: caller not verified',
+        );
+    await tester.tap(find.text('Continue with Google'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('No Google account could be used on this device'),
+      findsOneWidget,
+    );
+
+    AccountService.instance.debugSignInWithGoogleOverride = () async =>
+        throw const GoogleSignInException(
+          code: GoogleSignInExceptionCode.canceled,
+          description: '[16] Account reauth failed.',
+        );
+    await tester.tap(find.text('Continue with Google'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Google couldn’t verify this account'), findsOneWidget);
+    expect(find.textContaining('[16]'), findsNothing);
+  });
 }
 

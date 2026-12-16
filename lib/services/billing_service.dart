@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'remote_config_service.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -176,7 +177,7 @@ class BillingState {
 
 /// Manages Google Play Billing product queries, checkout launch, stream
 /// listening, server-side verification, acknowledgment/consumption, and restores.
-class BillingService {
+class BillingService with WidgetsBindingObserver {
   BillingService._();
 
   static final BillingService instance = BillingService._();
@@ -233,6 +234,7 @@ class BillingService {
     }
 
     if (isSupportedPlatform) {
+      WidgetsBinding.instance.addObserver(this);
       await _purchaseSub?.cancel();
       _purchaseSub = _iap.purchaseStream.listen(
         _onPurchaseUpdates,
@@ -244,6 +246,7 @@ class BillingService {
           );
         },
       );
+      unawaited(_recoverPendingPayments());
     }
 
     state.value = state.value.copyWith(initialized: true);
@@ -256,6 +259,38 @@ class BillingService {
       final pending = List<PurchaseDetails>.from(_deferredPurchases);
       _deferredPurchases.clear();
       unawaited(_onPurchaseUpdates(pending));
+    }
+  }
+
+  bool _queryingPayments = false;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && isSupportedPlatform) {
+      unawaited(_recoverPendingPayments());
+    }
+  }
+
+  Future<void> _recoverPendingPayments() async {
+    if (_queryingPayments) return;
+    _queryingPayments = true;
+    try {
+      final android = _iap.getPlatformAddition<InAppPurchaseAndroidPlatformAddition>();
+      final response = await android.queryPastPurchases();
+      if (response.error != null) return;
+      for (final purchase in response.pastPurchases) {
+        final owner = purchase.billingClientPurchase.obfuscatedAccountId;
+        final uid = AccountService.instance.state.value.signedInUid;
+        if (uid != null && owner != null && owner != uid) continue;
+        if (StoreOfferCatalog.byId(purchase.productID) == null) continue;
+        if (purchase.pendingCompletePurchase || StoreOfferCatalog.byId(purchase.productID)?.isCoin == true) {
+          await _processSinglePurchase(purchase);
+        }
+      }
+    } catch (_) {
+      // The stream stays subscribed; the next resume retries the Play query.
+    } finally {
+      _queryingPayments = false;
     }
   }
 
@@ -330,6 +365,9 @@ class BillingService {
   /// Launches the Google Play Billing flow for [offer] after checking auth and
   /// active catalog availability.
   Future<BillingLaunchResult> purchaseOffer(StoreOffer offer) async {
+    if (RemoteConfigService.instance.state.value.blocksAccess || state.value.purchasePending) {
+      return BillingLaunchResult.failed;
+    }
     final account = AccountService.instance.state.value;
     if (!account.isSignedIn) {
       return BillingLaunchResult.requiresAccount;
@@ -371,7 +409,13 @@ class BillingService {
       return BillingLaunchResult.storeUnavailable;
     }
 
+    if (AccountService.instance.state.value.signedInUid != account.signedInUid) {
+      return BillingLaunchResult.requiresAccount;
+    }
     final details = current.products[offer.productId];
+    if (RemoteConfigService.instance.state.value.blocksAccess || state.value.purchasePending) {
+      return BillingLaunchResult.failed;
+    }
     if (details == null) {
       return BillingLaunchResult.productUnavailable;
     }
@@ -601,6 +645,7 @@ class BillingService {
 
   @visibleForTesting
   void resetForTest() {
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_purchaseSub?.cancel());
     _purchaseSub = null;
     if (_accountListener != null) {

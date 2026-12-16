@@ -16,6 +16,9 @@
       ]
     }
   ],
+  "remoteconfig": {
+    "template": "remote_config.json"
+  },
   "auth": {
     "providers": {
       "emailPassword": true,
