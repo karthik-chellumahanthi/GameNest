@@ -47,6 +47,7 @@ class AdFreePassState {
     required this.coveredGameIds,
     required this.excludedGameIds,
     this.activePurchaseId,
+    this.activeGrants,
   });
 
   static const empty = AdFreePassState(
@@ -71,27 +72,50 @@ class AdFreePassState {
   final List<String> excludedGameIds;
   final String? activePurchaseId;
 
+  /// Older profiles contain only the summary pass. Newer profiles retain
+  /// each grant so overlapping coverage can expire independently offline.
+  final List<AdFreePassState>? activeGrants;
+
+  Iterable<AdFreePassState> currentGrants([DateTime? now]) {
+    final instant = now ?? DateTime.now();
+    return (activeGrants ?? [this]).where((grant) {
+      if (!grant.isActive) return false;
+      final expiry = grant.expiresAt;
+      if (expiry == null) return grant.passType == 'lifetime';
+      return expiry.isAfter(instant);
+    });
+  }
+
   bool isActiveNow([DateTime? now]) {
-    if (!isActive) return false;
-    final expiry = expiresAt;
-    if (expiry == null) return passType == 'lifetime';
-    return expiry.isAfter(now ?? DateTime.now());
+    return currentGrants(now).isNotEmpty;
+  }
+
+  DateTime? nextExpiry([DateTime? now]) {
+    DateTime? next;
+    for (final grant in currentGrants(now)) {
+      final expiry = grant.expiresAt;
+      if (expiry != null && (next == null || expiry.isBefore(next))) {
+        next = expiry;
+      }
+    }
+    return next;
   }
 
   bool coversGame(String? gameId, {PassPolicy? policy, DateTime? now}) {
-    if (!isActiveNow(now)) return false;
-    if (gameId == null || gameId.isEmpty) return true;
-    if (excludedGameIds.contains(gameId)) return false;
-    if (policy != null && policy.excludedGameIds.contains(gameId)) {
-      return false;
-    }
-    if (coveredGameIds.contains(gameId)) return true;
-    return includeFutureGames &&
-        (policy?.includeCurrentAndFutureByDefault ?? true);
+    return currentGrants(now).any((grant) {
+      if (gameId == null || gameId.isEmpty) return true;
+      // Future exclusions cannot take away a game covered at purchase.
+      if (grant.coveredGameIds.contains(gameId)) return true;
+      return grant.includeFutureGames &&
+          (policy?.includeCurrentAndFutureByDefault ?? true) &&
+          !grant.excludedGameIds.contains(gameId) &&
+          !(policy?.excludedGameIds.contains(gameId) ?? false);
+    });
   }
 
   factory AdFreePassState.fromMap(Map<String, dynamic>? data) {
     if (data == null) return empty;
+    final grants = data['activeGrants'];
     return AdFreePassState(
       isActive: data['isActive'] == true,
       passType: data['passType'] as String?,
@@ -105,6 +129,10 @@ class AdFreePassState {
       coveredGameIds: _parseStringList(data['coveredGameIds']),
       excludedGameIds: _parseStringList(data['excludedGameIds']),
       activePurchaseId: data['activePurchaseId'] as String?,
+      activeGrants: grants is List
+          ? grants.map(_asMap).whereType<Map<String, dynamic>>()
+              .map(AdFreePassState.fromMap).toList(growable: false)
+          : null,
     );
   }
 
@@ -121,6 +149,8 @@ class AdFreePassState {
         'coveredGameIds': coveredGameIds,
         'excludedGameIds': excludedGameIds,
         'activePurchaseId': activePurchaseId,
+        if (activeGrants != null)
+          'activeGrants': [for (final grant in activeGrants!) grant.toJson()],
       };
 }
 

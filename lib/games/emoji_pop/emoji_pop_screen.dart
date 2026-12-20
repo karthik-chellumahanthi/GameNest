@@ -1,4 +1,6 @@
 import 'package:game_nest/core/widgets/gameplay_banner_space.dart';
+import '../../core/widgets/game_lifecycle.dart';
+import '../../services/remote_config_service.dart';
 import 'package:flutter/material.dart';
 import 'package:game_nest/core/utils/dialog_helper.dart';
 import 'package:flutter/services.dart';
@@ -20,7 +22,7 @@ class EmojiPopScreen extends StatefulWidget {
 }
 
 class _EmojiPopScreenState extends State<EmojiPopScreen>
-    with TickerProviderStateMixin, WidgetsBindingObserver {
+    with TickerProviderStateMixin, WidgetsBindingObserver, GamePauseListener {
   int _interruptions = 0;
   late EmojiPopGame game;
   late AnimationController _popAnimationController;
@@ -44,7 +46,6 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     highScoreService = HighScoreService();
     audioService = AudioService();
     _popAnimationController = AnimationController(
@@ -61,6 +62,9 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
       if (!mounted) return;
       game.addListener(_onGameStateChanged);
       game.startGame();
+      if (RemoteConfigService.instance.state.value.blocksAccess) {
+        pauseForInterruption();
+      }
     });
   }
 
@@ -79,8 +83,8 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed || !_gameInitialized) return;
+  void pauseForInterruption() {
+    if (!_gameInitialized) return;
     _interruptions++;
     if (!game.gameState.isPaused && !game.gameState.isGameOver) {
       game.pauseGame();
@@ -210,7 +214,6 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     game.removeListener(_onGameStateChanged);
     game.dispose();
     _popAnimationController.dispose();

@@ -83,7 +83,7 @@ class SudokuController extends ChangeNotifier {
   /// Start timer
   void startTimer() {
     gameTimer?.cancel();
-    if (!started || gameOver || _paused) return;
+    if (!started || gameOver || levelComplete || _paused) return;
     gameTimer = Timer.periodic(Duration(seconds: 1), (_) {
       elapsedSeconds++;
       notifyListeners();

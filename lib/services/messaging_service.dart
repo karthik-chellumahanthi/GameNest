@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../firebase_options.dart';
+import '../core/utils/dialog_helper.dart';
 import '../games/arcade/catalog.dart';
 import '../screens/profile_screen.dart';
 import '../screens/store_screen.dart';
@@ -195,7 +196,10 @@ class MessagingService {
   }
 
   void _navigateToRoute(String route) {
-    if (RemoteConfigService.instance.state.value.blocksAccess) return;
+    if (RemoteConfigService.instance.state.value.blocksAccess ||
+        DialogHelper.rewardInProgress) {
+      return;
+    }
     final nav = navigatorKey.currentState;
     if (nav == null) return;
 

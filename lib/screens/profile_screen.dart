@@ -206,8 +206,7 @@ class _SignedInProfileBody extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final profile = account.profile;
-    final pass = account.effectivePass;
-    final passActive = pass.isActiveNow();
+    final passes = account.effectivePass.currentGrants().toList();
     final code = account.accountCode;
 
     return ListView(
@@ -306,25 +305,24 @@ class _SignedInProfileBody extends StatelessWidget {
                       : null,
                 ),
                 const Divider(height: 8),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(
-                    passActive ? Icons.verified : Icons.block_outlined,
-                    color: passActive ? colors.primary : colors.onSurfaceVariant,
+                if (passes.isEmpty)
+                  const ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.block_outlined),
+                    title: Text('No Active Ad-Free Pass'),
+                    subtitle: Text('Get an Ad-Free Pass in Store to remove gameplay banner ads.'),
                   ),
-                  title: Text(
-                    passActive
-                        ? 'Ad-Free Pass Active (${pass.passType ?? 'Pass'})'
-                        : 'No Active Ad-Free Pass',
+                for (final pass in passes)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.verified, color: colors.primary),
+                    title: Text('Ad-Free Pass Active (${pass.passType ?? 'Pass'})'),
+                    subtitle: Text(
+                      pass.passType == 'lifetime'
+                          ? 'Lifetime access'
+                          : '${pass.autoRenewing ? 'Renews' : 'Expires'} on ${_formatDateTime(pass.expiresAt)}',
+                    ),
                   ),
-                  subtitle: Text(
-                    passActive
-                        ? 'Expires: ${_formatDateTime(pass.expiresAt)} • '
-                              '${pass.coveredGameIds.length} covered games'
-                              '${pass.includeFutureGames ? ' + future games' : ''}'
-                        : 'Get an Ad-Free Pass in Store to remove gameplay banner ads.',
-                  ),
-                ),
               ],
             ),
           ),

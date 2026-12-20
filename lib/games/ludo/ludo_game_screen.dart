@@ -279,6 +279,7 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
     final color = kPlayerColors[current.color]!;
 
     return GameLifecycle(
+      gameId: 'ludo',
       onPause: _delay.pause,
       onResume: () {
         _delay.resume();

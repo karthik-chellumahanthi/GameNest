@@ -45,6 +45,8 @@ void main() {
       find.text('Future games and features'),
       120,
     );
+    await tester.scrollUntilVisible(find.text('Changing passes'), 150);
+    expect(find.textContaining('manage your renewal in Google Play'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Refunds and billing issues'), 150);
     await tester.pageBack();
     await tester.pumpAndSettle();

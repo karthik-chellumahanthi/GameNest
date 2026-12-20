@@ -116,6 +116,10 @@ class AdService {
   void syncRemoteAdsEnabled(bool enabled) {
     if (_remoteAdsEnabled != enabled) {
       _remoteAdsEnabled = enabled;
+      if (!enabled) {
+        _rewardedAd?.dispose();
+        _rewardedAd = null;
+      }
       _passRevision.value++;
     }
   }
@@ -169,6 +173,7 @@ class AdService {
   Future<RewardedAd?> preloadRewardedAd({
     Duration timeout = const Duration(seconds: 4),
   }) {
+    if (!_remoteAdsEnabled) return Future<RewardedAd?>.value(null);
     if (_rewardedAd != null) return Future<RewardedAd?>.value(_rewardedAd);
     if (!isSupported) return Future<RewardedAd?>.value(null);
     final load = _rewardedLoadFuture ??= _loadRewardedAd();
@@ -190,7 +195,7 @@ class AdService {
         rewardedAdLoadCallback: RewardedAdLoadCallback(
           onAdLoaded: (ad) {
             _rewardedLoadFuture = null;
-            if (_rewardedAd != null) {
+            if (!_remoteAdsEnabled || _rewardedAd != null) {
               ad.dispose();
             } else {
               _rewardedAd = ad;
@@ -212,16 +217,17 @@ class AdService {
 
   /// Shows a rewarded ad and resolves `true` only if the user earns the reward.
   Future<bool> showRewardedAd() async {
+    if (!_remoteAdsEnabled) return false;
     final override = debugShowRewardedOverride;
     if (override != null) return override();
 
-    if (!_remoteAdsEnabled || !isSupported || _isShowingFullScreenAd) {
+    if (!isSupported || _isShowingFullScreenAd) {
       return false;
     }
     if (!await ensureInitialized()) return false;
 
     final ad = _rewardedAd ?? await preloadRewardedAd();
-    if (ad == null) return false;
+    if (ad == null || !_remoteAdsEnabled || _isShowingFullScreenAd) return false;
     if (identical(_rewardedAd, ad)) {
       _rewardedAd = null;
     }

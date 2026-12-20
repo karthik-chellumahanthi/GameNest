@@ -1,13 +1,19 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { isSubscriptionEntitled } = require('../reward-policy');
-const { shouldApplySubscription, rewardPrice, matchesRewardDebit } = require('../reward-policy');
+const { isSubscriptionEntitled, summarizePass, rewardPrice, matchesRewardDebit } = require('../reward-policy');
 
-test('monthly renewal and revocation after a lifetime purchase preserve lifetime coverage', () => {
-  const lifetime = { passType: 'lifetime', isActive: true, activePurchaseId: 'lifetime' };
-  assert.equal(shouldApplySubscription(lifetime, 'renewal', 'monthly', true), false);
-  assert.equal(shouldApplySubscription(lifetime, 'monthly', 'monthly', false), false);
-  assert.equal(shouldApplySubscription({activePurchaseId: 'monthly'}, 'monthly', 'monthly', false), true);
+test('overlapping grants preserve lifetime, combine benefits and expire independently', () => {
+  const lifetime = { passType: 'lifetime', isActive: true, status: 'active', coveredGameIds: ['snake'] };
+  const monthly = { passType: 'monthly', isActive: true, status: 'active', coveredGameIds: ['chess'],
+    expiresAt: { toMillis: () => 1000 } };
+  const yearly = { ...monthly, passType: 'yearly', expiresAt: { toMillis: () => 3000 } };
+  const combined = summarizePass([monthly, yearly, lifetime], lifetime, 900);
+  assert.equal(combined.passType, 'lifetime');
+  assert.deepEqual(combined.coveredGameIds, ['snake', 'chess']);
+  assert.deepEqual(combined.activeGrants, [lifetime, yearly, monthly]);
+  assert.deepEqual(summarizePass(combined.activeGrants, combined, 3000).activeGrants, [lifetime]);
+  assert.equal(summarizePass([monthly, yearly], yearly, 1000).passType, 'yearly');
+  assert.equal(summarizePass([monthly, yearly], yearly, 3000).isActive, false);
 });
 
 test('a retry must match the original five-coin ledger entry', () => {

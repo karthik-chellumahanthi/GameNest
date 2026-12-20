@@ -49,21 +49,29 @@ class DialogHelper {
     _rewardOpen = true;
     try {
       final wallet = CoinWallet.instance;
-      await wallet.load();
+      if (initialChoice == null) await wallet.load();
       var unavailable = false;
       while (true) {
         if (!context.mounted) return false;
-        final adsAllowed = AdService.instance.isRemoteAdsEnabled;
         String? choice = initialChoice;
         choice ??= await showGameplayDialog<String>(
           preserveBanner: preserveBanner,
           gameId: gameId,
           context: context,
-          builder: (dialog) => AlertDialog(
+          builder: (dialog) => ValueListenableBuilder<int>(
+            valueListenable: AdService.instance.passRevision,
+            builder: (_, revision, child) {
+              final adsAllowed = AdService.instance.isRemoteAdsEnabled;
+              return AlertDialog(
                 title: Text(unavailable ? 'No ad available' : title),
                 content: Text(
-                  unavailable || !adsAllowed
+                  unavailable
                       ? 'You can spend coins to get this reward.'
+                      : !adsAllowed
+                      ? message.replaceFirst(
+                          RegExp(r'^Watch an ad( or spend 5 coins)? to '),
+                          'Spend 5 coins to ',
+                        )
                       : message.replaceFirst(
                           'Watch an ad to ',
                           'Watch an ad or spend 5 coins to ',
@@ -86,40 +94,54 @@ class DialogHelper {
                       label: const Text('Watch ad'),
                     ),
                 ],
-              ),
-            );
+              );
+            },
+          ),
+        );
         initialChoice = null;
         if (choice == null || !context.mounted) return false;
-        if (!await _requireInternet(context, preserveBanner) || !context.mounted) {
-          return false;
-        }
-        if (choice == 'ad') {
-          if (await _watchRewardedAd(context, preserveBanner: preserveBanner)) {
-            return true;
-          }
-          if (!context.mounted) return false;
-          if (!await _requireInternet(context, preserveBanner) ||
-              !context.mounted) {
-            return false;
-          }
-          unavailable = true;
-          continue;
-        }
-        final outcome = await wallet.spendCoins(
+        // Block replay, navigation and board changes until the original action
+        // can receive its reward, including during the connectivity check.
+        final navigator = Navigator.of(context);
+        final progress = _rewardProgress(
+          context,
+          preserveBanner: preserveBanner,
           gameId: gameId,
-          reason: reason,
+          watchingAd: choice == 'ad',
         );
-        if (outcome.succeeded) return true;
+        unawaited(navigator.push(progress));
+        CoinSpendOutcome? failure;
+        try {
+          final online = await ConnectivityHelper.hasInternet();
+          if (!context.mounted) return false;
+          if (online && choice == 'ad') {
+            final ads = AdService.instance;
+            if (await ads.showRewardedAd()) return true;
+            if (await ConnectivityHelper.hasInternet()) {
+              unavailable = true;
+              await wallet.load();
+              continue;
+            }
+          } else if (online) {
+            failure = await wallet.spendCoins(gameId: gameId, reason: reason);
+            if (failure.succeeded) return true;
+          }
+        } finally {
+          if (navigator.mounted && progress.isActive) {
+            navigator.removeRoute(progress);
+          }
+        }
         if (!context.mounted) return false;
 
-        if (outcome.status == CoinSpendStatus.offline) {
+        if (failure == null || failure.status == CoinSpendStatus.offline) {
           await showGameplayDialog<void>(
             context: context,
             preserveBanner: preserveBanner,
             builder: (dialog) => AlertDialog(
               title: const Text('Internet connection needed'),
               content: Text(
-                outcome.message ?? 'Connect to the internet to spend coins.',
+                failure?.message ??
+                    'Connect to Wi-Fi or mobile data, then try again to watch an ad or spend coins.',
               ),
               actions: [
                 TextButton(
@@ -132,15 +154,13 @@ class DialogHelper {
           return false;
         }
 
-        if (outcome.status == CoinSpendStatus.error) {
+        if (failure.status == CoinSpendStatus.error) {
           await showGameplayDialog<void>(
             context: context,
             preserveBanner: preserveBanner,
             builder: (dialog) => AlertDialog(
               title: const Text('Could not spend coins'),
-              content: Text(
-                outcome.message ?? 'Please try again when ready.',
-              ),
+              content: Text(failure?.message ?? 'Please try again when ready.'),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(dialog),
@@ -164,80 +184,48 @@ class DialogHelper {
     }
   }
 
-  static Future<bool> _watchRewardedAd(
+  static DialogRoute<void> _rewardProgress(
     BuildContext context, {
     required bool preserveBanner,
-  }) async {
-    final ads = AdService.instance;
-    if (ads.canAttemptRewardedLoad && context.mounted) {
-      final navigator = Navigator.of(context);
-      final route = DialogRoute<void>(
-        context: context,
-        useSafeArea: !preserveBanner,
-        barrierColor: preserveBanner ? Colors.transparent : null,
-        barrierDismissible: false,
-        builder: (dialogContext) {
-          const card = PopScope(
-            canPop: false,
-            child: AlertDialog(
-              content: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircularProgressIndicator(),
-                  SizedBox(width: 16),
-                  Flexible(child: Text('Loading ad...')),
-                ],
-              ),
+    required String gameId,
+    required bool watchingAd,
+  }) {
+    return DialogRoute<void>(
+      context: context,
+      useSafeArea: !preserveBanner,
+      barrierColor: preserveBanner ? Colors.transparent : Colors.black54,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        final card = PopScope(
+          canPop: false,
+          child: AlertDialog(
+            content: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(),
+                const SizedBox(width: 16),
+                Flexible(
+                  child: Text(
+                    watchingAd ? 'Loading ad...' : 'Spending 5 coins…',
+                  ),
+                ),
+              ],
             ),
-          );
-          if (!preserveBanner) return card;
-          return buildGameplayDialogBackdrop(
-            dialogContext: dialogContext,
-            barrierDismissible: false,
-            child: card,
-          );
-        },
-      );
-      unawaited(navigator.push(route));
-      try {
-        await ads.preloadRewardedAd();
-      } finally {
-        if (navigator.mounted && route.isActive) {
-          navigator.removeRoute(route);
-        }
-      }
-      if (!context.mounted) return false;
-    }
-    return ads.showRewardedAd();
+          ),
+        );
+        if (!preserveBanner) return card;
+        return buildGameplayDialogBackdrop(
+          dialogContext: dialogContext,
+          gameId: gameId,
+          barrierDismissible: false,
+          child: card,
+        );
+      },
+    );
   }
 
   static bool _rewardOpen = false;
-
-  static Future<bool> _requireInternet(
-    BuildContext context,
-    bool preserveBanner,
-  ) async {
-    final online = await ConnectivityHelper.hasInternet();
-    if (!context.mounted) return false;
-    if (online) return true;
-    await showGameplayDialog<void>(
-      context: context,
-      preserveBanner: preserveBanner,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Internet connection needed'),
-        content: const Text(
-          'Connect to Wi-Fi or mobile data, then try again to watch an ad or spend coins.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog),
-            child: const Text('OK'),
-          ),
-        ],
-      ),
-    );
-    return false;
-  }
+  static bool get rewardInProgress => _rewardOpen;
 
   /// Show exit game confirmation dialog
   /// Returns true if user confirms exit, false otherwise
@@ -318,23 +306,27 @@ class ContinueRewardButtons extends StatelessWidget {
       }
     }
 
-    return Wrap(
-      alignment: WrapAlignment.center,
-      spacing: 8,
-      runSpacing: 6,
-      children: [
-        FilledButton.tonalIcon(
-          style: adStyle,
-          onPressed: () => choose('ad'),
-          icon: const Icon(Icons.ondemand_video),
-          label: const Text('Watch ad to continue'),
-        ),
-        OutlinedButton(
-          style: _coinButtonStyle,
-          onPressed: () => choose('coins'),
-          child: const RewardCoinLabel(),
-        ),
-      ],
+    return ValueListenableBuilder<int>(
+      valueListenable: AdService.instance.passRevision,
+      builder: (context, _, child) => Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 8,
+        runSpacing: 6,
+        children: [
+          if (AdService.instance.isRemoteAdsEnabled)
+            FilledButton.tonalIcon(
+              style: adStyle,
+              onPressed: () => choose('ad'),
+              icon: const Icon(Icons.ondemand_video),
+              label: const Text('Watch ad to continue'),
+            ),
+          OutlinedButton(
+            style: _coinButtonStyle,
+            onPressed: () => choose('coins'),
+            child: const RewardCoinLabel(),
+          ),
+        ],
+      ),
     );
   }
 }

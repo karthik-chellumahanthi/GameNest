@@ -156,7 +156,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Watch ad'), findsNothing);
-    expect(find.textContaining('Spend 5 coins'), findsOneWidget);
+    expect(find.text('Spend 5 coins to unlock a hint.'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'Spend 5 coins ('), findsOneWidget);
+    expect(find.textContaining('Watch an ad'), findsNothing);
   });
 }
 

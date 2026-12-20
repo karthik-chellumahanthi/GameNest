@@ -234,7 +234,7 @@ class AccountService {
   Future<Map<String, dynamic>> Function(Map<String, dynamic>)? debugDebitTransport;
 
   @visibleForTesting
-  Future<void> Function()? debugRequestDeletionOverride;
+  Future<Map<String, dynamic>> Function()? debugRequestDeletionOverride;
 
   @visibleForTesting
   Future<PlayPurchaseVerificationResult> Function({
@@ -452,20 +452,14 @@ class AccountService {
 
     if (!isBackendSupported) return;
 
-    final expiresAt = current.effectivePass.expiresAt;
-    if (current.effectivePass.isActive && expiresAt != null) {
-      final remaining = expiresAt.difference(DateTime.now());
-      if (remaining > Duration.zero) {
-        _expiryTimer = Timer(
-          remaining,
-          () {
-            AdService.instance.syncPassEntitlement(
-              pass: state.value.effectivePass,
-              policy: state.value.passPolicy,
-            );
-          },
-        );
-      }
+    final now = DateTime.now();
+    final expiresAt = current.effectivePass.nextExpiry(now);
+    if (expiresAt != null) {
+      _expiryTimer = Timer(expiresAt.difference(now), () {
+        // Update Store, Profile and the banner at every grant boundary.
+        state.value = state.value.copyWith();
+        _syncAdsAndExpiryTimer();
+      });
     }
   }
 
@@ -569,12 +563,16 @@ class AccountService {
     }
   }
 
-  Future<void> _fetchUserProfileDoc(User user) async {
+  Future<void> _fetchUserProfileDoc(User user, {bool serverOnly = false}) async {
     final generation = _sessionGeneration;
     final userDoc = await FirebaseFirestore.instance
         .collection('users')
         .doc(user.uid)
-        .get();
+        .get(GetOptions(source: serverOnly ? Source.server : Source.serverAndCache))
+        .timeout(const Duration(seconds: 12));
+    if (serverOnly && !userDoc.exists) {
+      throw StateError('Could not confirm your account. Refresh and try again.');
+    }
     if (generation == _sessionGeneration && state.value.signedInUid == user.uid && userDoc.exists && userDoc.data() != null) {
       final profile = UserAccountProfile.fromMap(userDoc.data()!, user.uid);
       state.value = state.value.copyWith(
@@ -587,6 +585,15 @@ class AccountService {
       _syncAdsAndExpiryTimer();
       unawaited(_persistOfflinePassCache());
     }
+  }
+
+  Future<void> refreshPassBeforeCheckout(String uid) async {
+    if (!isBackendSupported) return;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || user.uid != uid) {
+      throw StateError('Sign in again before starting checkout.');
+    }
+    await _fetchUserProfileDoc(user, serverOnly: true);
   }
 
   void _finishAuthentication(User user) {
@@ -1026,6 +1033,10 @@ class AccountService {
     }
 
     final current = state.value;
+    final generation = _sessionGeneration;
+    bool sameSession() =>
+        generation == _sessionGeneration &&
+        state.value.signedInUid == current.signedInUid;
     if (!current.isSignedIn) {
       return const CoinSpendOutcome(
         status: CoinSpendStatus.notSignedIn,
@@ -1038,7 +1049,7 @@ class AccountService {
         message: 'Connect to the internet to spend coins.',
       );
     }
-    if (state.value.signedInUid != current.signedInUid) {
+    if (!sameSession()) {
       return const CoinSpendOutcome(status: CoinSpendStatus.notSignedIn);
     }
     if (!isBackendSupported && debugDebitTransport == null) {
@@ -1057,7 +1068,7 @@ class AccountService {
       final requestId = prefs.getString(key) ??
           'sp_${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(99999)}';
       if (!await prefs.setString(key, requestId)) throw StateError('Could not save reward request.');
-      if (state.value.signedInUid != current.signedInUid) {
+      if (!sameSession()) {
         return const CoinSpendOutcome(status: CoinSpendStatus.notSignedIn);
       }
       final payload = <String, dynamic>{
@@ -1069,9 +1080,15 @@ class AccountService {
       final transport = debugDebitTransport;
       final data = transport != null ? await transport(payload) :
           (await _functions.httpsCallable('spendCoins').call<Map<String, dynamic>>(payload)).data;
+      // A late response must neither credit a new session nor lose the original
+      // user's idempotency key if the debit already reached the ledger.
+      if (!sameSession()) {
+        return const CoinSpendOutcome(status: CoinSpendStatus.notSignedIn);
+      }
       final balanceAfter = (data['balanceAfter'] as num?)?.toInt();
       if (!await prefs.remove(key)) throw StateError('Could not finalize reward request.');
-      if (state.value.signedInUid != current.signedInUid) {
+      if (!sameSession()) {
+        await prefs.setString(key, requestId);
         return const CoinSpendOutcome(status: CoinSpendStatus.notSignedIn);
       }
       if (balanceAfter != null) {
@@ -1141,40 +1158,45 @@ class AccountService {
 
   Future<void> requestAccountDeletion() async {
     final override = debugRequestDeletionOverride;
-    if (override != null) {
-      await override();
-      await signOut();
-      return;
-    }
-
-    if (!isBackendSupported) {
+    if (override == null && !isBackendSupported) {
       throw StateError('Firebase backend is unavailable in this runtime.');
     }
+    final uid = state.value.signedInUid;
+    if (uid == null) throw StateError('Sign in again to delete your account.');
     if (!await ConnectivityHelper.hasInternet()) {
       throw StateError('Connect to the internet to delete your account.');
     }
-    final uid = state.value.signedInUid;
+    if (state.value.signedInUid != uid || _deletingUid != null) {
+      throw StateError('Return to Profile and check the signed-in account.');
+    }
     _deletingUid = uid;
     state.value = state.value.copyWith(busy: true, clearError: true);
     try {
-      await _functions
-          .httpsCallable('requestAccountDeletion')
-          .call<Map<String, dynamic>>(<String, dynamic>{
-            'confirmationPhrase': 'delete',
-            'acknowledgedPermanentLoss': true,
-          });
-      await signOut();
-    } catch (err) {
-      final code = err is FirebaseFunctionsException ? err.code : '';
-      if (code == 'unauthenticated' || code == 'not-found') {
-        await signOut().catchError((Object _) {});
-        return;
+      final data = override != null
+          ? await override()
+          : (await _functions
+                .httpsCallable('requestAccountDeletion')
+                .call<Map<String, dynamic>>(<String, dynamic>{
+                  'confirmationPhrase': 'delete',
+                  'acknowledgedPermanentLoss': true,
+                })).data;
+      if (data['deleted'] != true) {
+        throw StateError('Account deletion could not be confirmed. Please retry.');
       }
-      state.value = state.value.copyWith(lastError: friendlyErrorMessage(err));
+      if (state.value.signedInUid == uid) await signOut();
+    } catch (err) {
+      if (err is FirebaseFunctionsException && err.code == 'unauthenticated') {
+        throw StateError('Sign in again and retry. Account deletion could not be confirmed.');
+      }
+      if (state.value.signedInUid == uid) {
+        state.value = state.value.copyWith(lastError: friendlyErrorMessage(err));
+      }
       rethrow;
     } finally {
       _deletingUid = null;
-      state.value = state.value.copyWith(busy: false);
+      if (state.value.signedInUid == uid) {
+        state.value = state.value.copyWith(busy: false);
+      }
     }
   }
 
@@ -1182,6 +1204,7 @@ class AccountService {
     required String productId,
     required String purchaseToken,
     String? orderId,
+    bool silent = false,
   }) async {
     final override = debugVerifyPlayPurchaseOverride;
     if (override != null) {
@@ -1200,7 +1223,10 @@ class AccountService {
       throw StateError('Sign in to verify Google Play purchases.');
     }
 
-    state.value = state.value.copyWith(busy: true, clearError: true);
+    final generation = _sessionGeneration;
+    if (!silent) {
+      state.value = state.value.copyWith(busy: true, clearError: true);
+    }
     try {
       final response = await _functions
           .httpsCallable('verifyPlayPurchase')
@@ -1210,7 +1236,7 @@ class AccountService {
             if (orderId != null && orderId.isNotEmpty) 'orderId': orderId,
           });
       final data = response.data;
-      if (state.value.signedInUid != current.signedInUid) {
+      if (_sessionGeneration != generation || state.value.signedInUid != current.signedInUid) {
         throw StateError('Account changed during purchase verification.');
       }
       final balanceAfter = (data['balanceAfter'] as num?)?.toInt();
@@ -1233,10 +1259,14 @@ class AccountService {
         status: data['status'] as String?,
       );
     } catch (err) {
-      state.value = state.value.copyWith(lastError: friendlyErrorMessage(err));
+      if (!silent && _sessionGeneration == generation) {
+        state.value = state.value.copyWith(lastError: friendlyErrorMessage(err));
+      }
       rethrow;
     } finally {
-      state.value = state.value.copyWith(busy: false);
+      if (!silent && _sessionGeneration == generation) {
+        state.value = state.value.copyWith(busy: false);
+      }
     }
   }
 

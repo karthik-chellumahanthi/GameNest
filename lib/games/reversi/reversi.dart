@@ -29,6 +29,7 @@ class Reversi extends Session with RewardedContinue {
   }
 
   static const int _n = 8;
+  static const _flipDuration = .22;
 
   static const List<List<int>> _weights = [
     [120, -20, 20, 5, 5, 20, -20, 120],
@@ -67,8 +68,7 @@ class Reversi extends Session with RewardedContinue {
     final index = _rewindIndex;
     _restore(_undo[index]);
     _undo.removeRange(index, _undo.length);
-    _recentFlips.clear();
-    _flipAnim = _botDelay = 0;
+    _botDelay = 0;
   }
 
   bool get _vsComputer => mode != 'Two players';
@@ -79,7 +79,10 @@ class Reversi extends Session with RewardedContinue {
   int get columns => _n;
 
   @override
-  bool get needsTick => !finished && (_isBotTurn || _flipAnim > 0);
+  bool get continuous => !finished && _flipAnim > 0;
+
+  @override
+  bool get needsTick => _isBotTurn || continuous;
 
   String _playerName(int player) {
     if (_vsComputer && player == 2) return 'Computer';
@@ -164,6 +167,8 @@ class Reversi extends Session with RewardedContinue {
     _turn = snap.turn;
     _lastMove = snap.lastMove;
     _passMessage = snap.passMessage;
+    _recentFlips.clear();
+    _flipAnim = 0;
   }
 
   (int, int) _counts(List<int> board) {
@@ -242,7 +247,7 @@ class Reversi extends Session with RewardedContinue {
     }
     _lastMove = idx;
     _recentFlips = flips.toSet();
-    _flipAnim = 0.22;
+    _flipAnim = _flipDuration;
     _passMessage = '';
 
     _advanceTurn();
@@ -467,8 +472,10 @@ class Reversi extends Session with RewardedContinue {
       if (v == 0) continue;
       final ct = center(i);
       final pt = Offset(ct.dx * s.width, ct.dy * s.height);
-      final isPulse = _recentFlips.contains(i) && _flipAnim > 0;
-      final rad = cellSpan * (isPulse ? 0.41 : 0.37);
+      final pulse = continuous && _recentFlips.contains(i)
+          ? sin(pi * _flipAnim / _flipDuration)
+          : 0.0;
+      final rad = cellSpan * (.37 + .04 * pulse);
       final color = v == 1 ? c1 : c2;
 
       c.drawCircle(

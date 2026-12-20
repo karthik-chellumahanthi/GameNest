@@ -258,17 +258,49 @@ void main() {
   test('Shadow Courier rewinds the capture and patrol turn', () {
     final g = ShadowCourier(classic, prefs);
     for (int attempt = 0; attempt < 2; attempt++) {
-      for (final cell in [3, 7, 11, 15, 14]) {
+      for (final cell in [5, 9, 13]) {
         g.walk(cell);
       }
       expect(g.finished, isTrue);
       redeem(g);
-      expect((g.player, g.moves), (15, 4));
-      g.walk(14);
+      expect((g.player, g.moves), (9, 2));
+      g.walk(13);
       expect(g.finished, isTrue);
       expect(g.canContinueAfterGameOver, isFalse);
       g.select(0);
     }
+  });
+
+  test('Shadow Courier rewinds past a trap to a winnable turn', () {
+    final g = ShadowCourier(classic, prefs)..select(5);
+    for (final cell in [15, 16, 21]) {
+      g.walk(cell);
+    }
+    expect(g.finished, isFalse);
+    expect([16, 21, 22].every(g.danger), isTrue);
+    g.walk(21);
+    redeem(g);
+    expect((g.player, g.moves), (16, 2));
+    for (final cell in [17, 22, 23, 24, 19]) {
+      g.walk(cell);
+    }
+    expect(g.levelComplete, isTrue);
+  });
+
+  test('Shadow Courier skips a dead end even when waiting is safe once', () {
+    final g = ShadowCourier(classic, prefs)..select(16);
+    for (final cell in [29, 28, 27, 26, 20, 14, 15]) {
+      g.walk(cell);
+    }
+    expect(g.danger(15), isFalse);
+    g.walk(15);
+    g.walk(15);
+    redeem(g);
+    expect((g.player, g.moves), (14, 6));
+    for (final cell in [14, 20, 14, 13, 7, 1]) {
+      g.walk(cell);
+    }
+    expect(g.levelComplete, isTrue);
   });
 
   test(
@@ -357,12 +389,15 @@ void main() {
     final loads = List.of(g.loads);
     final queue = (g.weight, g.next);
     place(.97);
-    place(.97);
+    place(.82);
     g.tick(1.1);
     redeem(g);
     expect(g.loads, loads);
     expect((g.weight, g.next), queue);
     expect(g.score, 1);
+    expect(g.dropsUntilOpen(4), 4);
+    expect(g.dropsUntilOpen(7), 0);
+    expect(g.dropsUntilOpen(6), 0);
     expect(g.danger, 0);
     place(.97);
     g.tick(1.1);

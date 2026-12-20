@@ -592,19 +592,19 @@ const gameGuides = <String, GameGuide>{
     [
       (
         'Read the next turn',
-        'Look at each sentry and its ring. The sentry marks its current location. The ring marks where it will be after your next step. Patrols advance when you make a legal move.',
+        'Find your diamond and the green flag. Each red sentry follows a fixed line and turns back at each end. The arrow points to the gold ring where it will land next. Dark brick walls stay in place.',
       ),
       (
         'Move one square',
-        'Swipe in one of four directions to move one square. Walls block movement. Choose a destination outside the rings. You also get caught if you and a sentry exchange squares in the same turn.',
+        'Swipe up, down, left or right to move one square. Swiping into a wall or off the board costs no turn. You can step onto a square as a guard leaves it, but entering a gold ring or swapping places with a guard gets you caught.',
       ),
       (
-        'Change the timing',
-        'Before entering a narrow passage, look one move beyond it. A detour can put the sentry at the other end of its patrol when you need to pass. Reach the gate safely to finish the level.',
+        'Wait for an opening',
+        'Tap your diamond to stay in place for one turn. All guards advance and the wait counts as a move. If a ring is already on your square, move away instead. Time each crossing to reach the flag.',
       ),
       (
         'Once per attempt',
-        'After a capture, Watch ad to continue returns you and the sentries to the turn before that step.',
+        'After a capture, you can watch an ad or spend 5 coins to return to the last turn with a safe route to the flag. If you walked into a trap, this can take you back several steps.',
       ),
     ],
     [
@@ -741,12 +741,16 @@ const gameGuides = <String, GameGuide>{
         'A crate farther from the pivot pulls harder. Equal weights at matching distances on opposite sides balance. Put heavy crates near the middle when you want a smaller change.',
       ),
       (
+        'Plan around locked bays',
+        'Each bay locks after a drop. The number on the lock counts down as you place four crates in other bays. The larger number below it is the weight already there. Dropping onto a locked bay returns the same crate and leaves the countdown and score as they were.',
+      ),
+      (
         'Correct a tilt quickly',
         'Watch the turning force. Values from −14 through +14 are safe. Beyond that range you have about one second to counterbalance the load. If the beam stays overloaded it tips and the run ends.',
       ),
       (
         'Once per attempt',
-        'If the beam tips, Watch ad to continue restores the last stable arrangement, its score and the crates you had then.',
+        'If the beam tips, continuing restores the last stable arrangement, including the locks, score and both crates.',
       ),
     ],
     [

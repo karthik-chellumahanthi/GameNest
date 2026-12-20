@@ -83,20 +83,11 @@ class StoreOfferCatalog {
     lifetimePass,
   ];
 
-  static const List<StoreOffer> coins = [
-    coins100,
-    coins230,
-    coins450,
-  ];
+  static const List<StoreOffer> coins = [coins100, coins230, coins450];
 
-  static const List<StoreOffer> all = [
-    ...passes,
-    ...coins,
-  ];
+  static const List<StoreOffer> all = [...passes, ...coins];
 
-  static final Set<String> allIds = {
-    for (final offer in all) offer.productId,
-  };
+  static final Set<String> allIds = {for (final offer in all) offer.productId};
 
   static StoreOffer? byId(String productId) {
     for (final offer in all) {
@@ -111,6 +102,7 @@ enum BillingLaunchResult {
   requiresAccount,
   storeUnavailable,
   productUnavailable,
+  passAlreadyOwned,
   failed,
 }
 
@@ -122,6 +114,7 @@ class BillingState {
     this.purchasePending = false,
     this.restoring = false,
     this.activeProductId,
+    this.pendingProductIds = const <String>{},
     this.products = const <String, ProductDetails>{},
     this.errorMessage,
     this.noticeMessage,
@@ -133,6 +126,7 @@ class BillingState {
   final bool purchasePending;
   final bool restoring;
   final String? activeProductId;
+  final Set<String> pendingProductIds;
   final Map<String, ProductDetails> products;
   final String? errorMessage;
   final String? noticeMessage;
@@ -141,6 +135,20 @@ class BillingState {
   bool get isBusy => loadingCatalog || purchasePending || restoring;
 
   bool hasProduct(String productId) => products.containsKey(productId);
+
+  bool get hasPendingPass => pendingProductIds.any(
+    (id) => StoreOfferCatalog.byId(id)?.isCoin == false,
+  );
+
+  bool blocksOffer(StoreOffer offer, AccountSnapshot account) {
+    if (purchasePending ||
+        restoring ||
+        pendingProductIds.contains(offer.productId)) {
+      return true;
+    }
+    return !offer.isCoin &&
+        (hasPendingPass || account.effectivePass.isActiveNow());
+  }
 
   String priceForOffer(StoreOffer offer) =>
       products[offer.productId]?.price ?? offer.fallbackPrice;
@@ -152,6 +160,7 @@ class BillingState {
     bool? purchasePending,
     bool? restoring,
     String? activeProductId,
+    Set<String>? pendingProductIds,
     bool clearActiveProduct = false,
     Map<String, ProductDetails>? products,
     String? errorMessage,
@@ -165,6 +174,7 @@ class BillingState {
       loadingCatalog: loadingCatalog ?? this.loadingCatalog,
       purchasePending: purchasePending ?? this.purchasePending,
       restoring: restoring ?? this.restoring,
+      pendingProductIds: pendingProductIds ?? this.pendingProductIds,
       activeProductId: clearActiveProduct
           ? null
           : (activeProductId ?? this.activeProductId),
@@ -191,7 +201,7 @@ class BillingService with WidgetsBindingObserver {
 
   @visibleForTesting
   Future<List<ProductDetails>> Function(Set<String> productIds)?
-      debugQueryProductsOverride;
+  debugQueryProductsOverride;
 
   @visibleForTesting
   Future<bool> Function(StoreOffer offer)? debugLaunchPurchaseOverride;
@@ -199,19 +209,28 @@ class BillingService with WidgetsBindingObserver {
   @visibleForTesting
   Future<void> Function()? debugRestoreOverride;
 
+  @visibleForTesting
+  Future<List<PurchaseDetails>> Function()? debugQueryPurchasesOverride;
+
   Future<void>? _initFuture;
   Future<void>? _catalogFuture;
   StreamSubscription<List<PurchaseDetails>>? _purchaseSub;
   VoidCallback? _accountListener;
   final Set<String> _inFlightTokens = <String>{};
-  final List<PurchaseDetails> _deferredPurchases = <PurchaseDetails>[];
+  final Map<String, PurchaseDetails> _deferredPurchases = {};
+  final Map<String, DateTime> _verifiedAt = {};
+  String? _accountUid;
+  DateTime? _nextExpiry;
+  int _paymentRevision = 0;
 
   bool get _isWidgetTest => WidgetsBinding.instance.runtimeType
       .toString()
       .endsWith('TestWidgetsFlutterBinding');
 
   bool get isSupportedPlatform =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android && !_isWidgetTest;
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.android &&
+      !_isWidgetTest;
 
   bool get canQueryProducts =>
       isSupportedPlatform || debugQueryProductsOverride != null;
@@ -225,6 +244,9 @@ class BillingService with WidgetsBindingObserver {
   }
 
   Future<void> _initializeInternal() async {
+    final account = AccountService.instance.state.value;
+    _accountUid = account.signedInUid;
+    _nextExpiry = account.effectivePass.nextExpiry();
     _accountListener ??= _onAccountChanged;
     AccountService.instance.state.addListener(_accountListener!);
 
@@ -254,15 +276,43 @@ class BillingService with WidgetsBindingObserver {
   }
 
   void _onAccountChanged() {
-    if (AccountService.instance.state.value.isSignedIn &&
-        _deferredPurchases.isNotEmpty) {
-      final pending = List<PurchaseDetails>.from(_deferredPurchases);
-      _deferredPurchases.clear();
-      unawaited(_onPurchaseUpdates(pending));
+    final account = AccountService.instance.state.value;
+    final expired =
+        _nextExpiry != null && !_nextExpiry!.isAfter(DateTime.now());
+    _nextExpiry = account.effectivePass.nextExpiry();
+    if (_accountUid == account.signedInUid) {
+      if (expired) unawaited(_recoverPendingPayments());
+      return;
     }
+    _accountUid = account.signedInUid;
+    _paymentRevision++;
+    _verifiedAt.clear();
+    state.value = state.value.copyWith(
+      purchasePending: false,
+      clearActiveProduct: true,
+      pendingProductIds: const {},
+      restoring: false,
+      clearNotice: true,
+      clearError: true,
+    );
+    if (!account.isSignedIn) return;
+    final pending = _deferredPurchases.values.where(_belongsToAccount).toList();
+    for (final purchase in pending) {
+      _deferredPurchases.remove(
+        purchase.verificationData.serverVerificationData,
+      );
+    }
+    if (pending.isNotEmpty) unawaited(_onPurchaseUpdates(pending));
+    unawaited(_recoverPendingPayments());
   }
 
-  bool _queryingPayments = false;
+  bool _belongsToAccount(PurchaseDetails purchase) {
+    if (purchase is! GooglePlayPurchaseDetails) return true;
+    final owner = purchase.billingClientPurchase.obfuscatedAccountId;
+    return owner == null ||
+        owner.isEmpty ||
+        owner == AccountService.instance.state.value.signedInUid;
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -271,27 +321,88 @@ class BillingService with WidgetsBindingObserver {
     }
   }
 
+  Future<List<PurchaseDetails>> _queryOwned(String uid) async {
+    final override = debugQueryPurchasesOverride;
+    if (override != null) return override();
+    final android = _iap
+        .getPlatformAddition<InAppPurchaseAndroidPlatformAddition>();
+    final response = await android.queryPastPurchases(applicationUserName: uid);
+    if (response.error != null) {
+      throw StateError(
+        'Could not check Google Play purchases. Please try again.',
+      );
+    }
+    return response.pastPurchases;
+  }
+
+  @visibleForTesting
+  Future<void> recoverPaymentsForTest() => _recoverPendingPayments();
+
   Future<void> _recoverPendingPayments() async {
-    if (_queryingPayments) return;
-    _queryingPayments = true;
+    if (!isSupportedPlatform && debugQueryPurchasesOverride == null) return;
     try {
-      final android = _iap.getPlatformAddition<InAppPurchaseAndroidPlatformAddition>();
-      final response = await android.queryPastPurchases();
-      if (response.error != null) return;
-      for (final purchase in response.pastPurchases) {
-        final owner = purchase.billingClientPurchase.obfuscatedAccountId;
-        final uid = AccountService.instance.state.value.signedInUid;
-        if (uid != null && owner != null && owner != uid) continue;
-        if (StoreOfferCatalog.byId(purchase.productID) == null) continue;
-        if (purchase.pendingCompletePurchase || StoreOfferCatalog.byId(purchase.productID)?.isCoin == true) {
-          await _processSinglePurchase(purchase);
-        }
-      }
+      await _reconcilePurchases();
     } catch (_) {
       // The stream stays subscribed; the next resume retries the Play query.
-    } finally {
-      _queryingPayments = false;
     }
+  }
+
+  /// A successful inventory replaces the delayed-order list. A failed query
+  /// must not erase pending payments or authorize a second subscription.
+  Future<bool> _reconcilePurchases({bool restore = false}) async {
+    final uid = AccountService.instance.state.value.signedInUid;
+    if (uid == null) return false;
+    final revision = ++_paymentRevision;
+    final inventory = await _queryOwned(
+      uid,
+    ).timeout(const Duration(seconds: 15));
+    if (AccountService.instance.state.value.signedInUid != uid ||
+        revision != _paymentRevision) {
+      throw StateError('Your purchases changed. Please check again.');
+    }
+    final owned = inventory
+        .where(_belongsToAccount)
+        .where((p) => StoreOfferCatalog.byId(p.productID) != null)
+        .toList();
+    final pending = {
+      for (final p in owned)
+        if (p.status == PurchaseStatus.pending) p.productID,
+    };
+    final previous = state.value;
+    final activeId = previous.activeProductId;
+    final released =
+        activeId != null &&
+        (pending.contains(activeId) ||
+            (!owned.any((p) => p.productID == activeId) &&
+                !_inFlightTokens.any((key) => key.startsWith('$activeId:'))));
+    state.value = previous.copyWith(
+      pendingProductIds: pending,
+      purchasePending: released ? false : null,
+      clearActiveProduct: released,
+      clearNotice: pending.isEmpty && previous.pendingProductIds.isNotEmpty,
+    );
+    var ownsPass = false;
+    for (final p in owned) {
+      if (AccountService.instance.state.value.signedInUid != uid) break;
+      final offer = StoreOfferCatalog.byId(p.productID)!;
+      if (!offer.isCoin) ownsPass = true;
+      if (p.status == PurchaseStatus.pending) continue;
+      final last = _verifiedAt[p.verificationData.serverVerificationData];
+      final covered = AccountService.instance.state.value.effectivePass
+          .currentGrants()
+          .any((grant) => grant.productId == p.productID);
+      final fresh =
+          last != null &&
+          DateTime.now().difference(last) < const Duration(hours: 6);
+      final background =
+          !restore &&
+          !offer.isCoin &&
+          !p.pendingCompletePurchase &&
+          activeId != p.productID;
+      if (background && covered && fresh) continue;
+      await _processSinglePurchase(p, silent: background);
+    }
+    return ownsPass;
   }
 
   /// Fetches live Google Play Store product details and localized pricing.
@@ -313,10 +424,7 @@ class BillingService with WidgetsBindingObserver {
       return;
     }
 
-    state.value = state.value.copyWith(
-      loadingCatalog: true,
-      clearError: true,
-    );
+    state.value = state.value.copyWith(loadingCatalog: true, clearError: true);
     try {
       final available = debugIsAvailableOverride != null
           ? await debugIsAvailableOverride!()
@@ -331,12 +439,12 @@ class BillingService with WidgetsBindingObserver {
       }
 
       if (debugQueryProductsOverride != null) {
-        final mocked = await debugQueryProductsOverride!(StoreOfferCatalog.allIds);
+        final mocked = await debugQueryProductsOverride!(
+          StoreOfferCatalog.allIds,
+        );
         state.value = state.value.copyWith(
           storeAvailable: true,
-          products: {
-            for (final item in mocked) item.id: item,
-          },
+          products: {for (final item in mocked) item.id: item},
         );
         return;
       }
@@ -364,8 +472,13 @@ class BillingService with WidgetsBindingObserver {
 
   /// Launches the Google Play Billing flow for [offer] after checking auth and
   /// active catalog availability.
-  Future<BillingLaunchResult> purchaseOffer(StoreOffer offer) async {
-    if (RemoteConfigService.instance.state.value.blocksAccess || state.value.purchasePending) {
+  Future<BillingLaunchResult> purchaseOffer(
+    StoreOffer offer, {
+    bool Function()? canLaunch,
+  }) async {
+    if (RemoteConfigService.instance.state.value.blocksAccess ||
+        state.value.purchasePending ||
+        state.value.restoring) {
       return BillingLaunchResult.failed;
     }
     final account = AccountService.instance.state.value;
@@ -373,53 +486,79 @@ class BillingService with WidgetsBindingObserver {
       return BillingLaunchResult.requiresAccount;
     }
 
-    state.value = state.value.copyWith(clearError: true, clearNotice: true);
-
-    if (debugLaunchPurchaseOverride != null) {
-      state.value = state.value.copyWith(
-        purchasePending: true,
-        activeProductId: offer.productId,
-      );
-      try {
-        final ok = await debugLaunchPurchaseOverride!(offer);
-        return ok
-            ? BillingLaunchResult.launched
-            : BillingLaunchResult.failed;
-      } catch (err) {
-        state.value = state.value.copyWith(
-          purchasePending: false,
-          clearActiveProduct: true,
-          errorMessage: AccountService.friendlyErrorMessage(err),
-        );
-        return BillingLaunchResult.failed;
-      }
+    if (state.value.blocksOffer(offer, account)) {
+      return offer.isCoin
+          ? BillingLaunchResult.failed
+          : BillingLaunchResult.passAlreadyOwned;
     }
-
-    if (!isSupportedPlatform) {
+    state.value = state.value.copyWith(clearError: true, clearNotice: true);
+    final launchOverride = debugLaunchPurchaseOverride;
+    if (!isSupportedPlatform && launchOverride == null) {
       return BillingLaunchResult.storeUnavailable;
     }
 
     var current = state.value;
-    if (!current.storeAvailable || !current.hasProduct(offer.productId)) {
+    if (launchOverride == null &&
+        (!current.storeAvailable || !current.hasProduct(offer.productId))) {
       await loadProducts(force: true);
       current = state.value;
     }
 
-    if (!current.storeAvailable) {
+    if (launchOverride == null && !current.storeAvailable) {
       return BillingLaunchResult.storeUnavailable;
     }
 
-    if (AccountService.instance.state.value.signedInUid != account.signedInUid) {
+    if (AccountService.instance.state.value.signedInUid !=
+        account.signedInUid) {
       return BillingLaunchResult.requiresAccount;
     }
     final details = current.products[offer.productId];
-    if (RemoteConfigService.instance.state.value.blocksAccess || state.value.purchasePending) {
+    if (RemoteConfigService.instance.state.value.blocksAccess ||
+        state.value.blocksOffer(offer, AccountService.instance.state.value)) {
       return BillingLaunchResult.failed;
     }
-    if (details == null) {
+    if (launchOverride == null && details == null) {
       return BillingLaunchResult.productUnavailable;
     }
 
+    if (!offer.isCoin &&
+        (isSupportedPlatform || debugQueryPurchasesOverride != null)) {
+      state.value = state.value.copyWith(restoring: true);
+      try {
+        final ownsPass = await _reconcilePurchases();
+        await AccountService.instance.refreshPassBeforeCheckout(
+          account.signedInUid!,
+        );
+        if (ownsPass ||
+            AccountService.instance.state.value.effectivePass.isActiveNow()) {
+          return BillingLaunchResult.passAlreadyOwned;
+        }
+      } catch (_) {
+        if (AccountService.instance.state.value.signedInUid ==
+            account.signedInUid) {
+          state.value = state.value.copyWith(
+            errorMessage:
+                'Could not check existing passes. Please refresh and try again.',
+          );
+        }
+        return BillingLaunchResult.failed;
+      } finally {
+        if (AccountService.instance.state.value.signedInUid ==
+            account.signedInUid) {
+          state.value = state.value.copyWith(restoring: false);
+        }
+      }
+    }
+    final latest = AccountService.instance.state.value;
+    if (latest.signedInUid != account.signedInUid) {
+      return BillingLaunchResult.requiresAccount;
+    }
+    if (RemoteConfigService.instance.state.value.blocksAccess ||
+        state.value.blocksOffer(offer, latest) ||
+        canLaunch?.call() == false) {
+      return BillingLaunchResult.failed;
+    }
+    _paymentRevision++;
     state.value = state.value.copyWith(
       purchasePending: true,
       activeProductId: offer.productId,
@@ -428,28 +567,36 @@ class BillingService with WidgetsBindingObserver {
     );
 
     try {
-      final PurchaseParam param = details is GooglePlayProductDetails
-          ? GooglePlayPurchaseParam(
-              productDetails: details,
-              applicationUserName: account.signedInUid,
-              offerToken: details.offerToken,
-            )
-          : PurchaseParam(
-              productDetails: details,
-              applicationUserName: account.signedInUid,
-            );
-
       final bool started;
-      if (offer.isCoin) {
-        // Consumables are verified and consumed only after server credit succeeds.
-        started = await _iap.buyConsumable(
-          purchaseParam: param,
-          autoConsume: false,
-        );
+      if (launchOverride != null) {
+        started = await launchOverride(offer);
       } else {
-        started = await _iap.buyNonConsumable(purchaseParam: param);
+        final PurchaseParam param = details is GooglePlayProductDetails
+            ? GooglePlayPurchaseParam(
+                productDetails: details,
+                applicationUserName: account.signedInUid,
+                offerToken: details.offerToken,
+              )
+            : PurchaseParam(
+                productDetails: details!,
+                applicationUserName: account.signedInUid,
+              );
+
+        if (offer.isCoin) {
+          // Consumables are verified and consumed only after server credit succeeds.
+          started = await _iap.buyConsumable(
+            purchaseParam: param,
+            autoConsume: false,
+          );
+        } else {
+          started = await _iap.buyNonConsumable(purchaseParam: param);
+        }
       }
 
+      if (AccountService.instance.state.value.signedInUid !=
+          account.signedInUid) {
+        return BillingLaunchResult.requiresAccount;
+      }
       if (!started) {
         state.value = state.value.copyWith(
           purchasePending: false,
@@ -459,6 +606,10 @@ class BillingService with WidgetsBindingObserver {
       }
       return BillingLaunchResult.launched;
     } catch (err) {
+      if (AccountService.instance.state.value.signedInUid !=
+          account.signedInUid) {
+        return BillingLaunchResult.requiresAccount;
+      }
       state.value = state.value.copyWith(
         purchasePending: false,
         clearActiveProduct: true,
@@ -471,6 +622,7 @@ class BillingService with WidgetsBindingObserver {
   /// Queries Google Play for unconsumed / active subscriptions & Lifetime Pass
   /// and verifies them through Firebase Functions for the signed-in account.
   Future<void> restorePurchases() async {
+    if (state.value.purchasePending || state.value.restoring) return;
     final account = AccountService.instance.state.value;
     if (!account.isSignedIn) {
       state.value = state.value.copyWith(
@@ -487,10 +639,18 @@ class BillingService with WidgetsBindingObserver {
     try {
       if (debugRestoreOverride != null) {
         await debugRestoreOverride!();
-      } else if (isSupportedPlatform) {
-        await _iap.restorePurchases(applicationUserName: account.signedInUid);
+      } else if (isSupportedPlatform || debugQueryPurchasesOverride != null) {
+        await _reconcilePurchases(restore: true);
+      }
+      if (AccountService.instance.state.value.signedInUid !=
+          account.signedInUid) {
+        return;
       }
       await AccountService.instance.refreshAccount().catchError((Object _) {});
+      if (AccountService.instance.state.value.signedInUid !=
+          account.signedInUid) {
+        return;
+      }
       if (state.value.noticeMessage == null &&
           state.value.errorMessage == null) {
         state.value = state.value.copyWith(
@@ -498,37 +658,68 @@ class BillingService with WidgetsBindingObserver {
         );
       }
     } catch (err) {
+      if (AccountService.instance.state.value.signedInUid !=
+          account.signedInUid) {
+        return;
+      }
       state.value = state.value.copyWith(
         errorMessage: AccountService.friendlyErrorMessage(err),
       );
     } finally {
-      state.value = state.value.copyWith(restoring: false);
+      if (AccountService.instance.state.value.signedInUid ==
+          account.signedInUid) {
+        state.value = state.value.copyWith(restoring: false);
+      }
     }
   }
 
   /// Processes incoming purchase updates from Google Play or unit tests.
-  Future<void> handlePurchaseUpdatesForTest(
-    List<PurchaseDetails> purchases,
-  ) => _onPurchaseUpdates(purchases);
+  Future<void> handlePurchaseUpdatesForTest(List<PurchaseDetails> purchases) =>
+      _onPurchaseUpdates(purchases);
 
   Future<void> _onPurchaseUpdates(List<PurchaseDetails> purchases) async {
+    _paymentRevision++;
     for (final purchase in purchases) {
+      if (AccountService.instance.state.value.isSignedIn) {
+        if (!_belongsToAccount(purchase)) continue;
+      } else if (purchase.status != PurchaseStatus.purchased &&
+          purchase.status != PurchaseStatus.restored) {
+        // Don't display an earlier account's pending orders or errors to a
+        // guest. Signing in queries Play for that user's current inventory.
+        continue;
+      }
       await _processSinglePurchase(purchase);
     }
   }
 
-  Future<void> _processSinglePurchase(PurchaseDetails purchase) async {
+  Future<void> _processSinglePurchase(
+    PurchaseDetails purchase, {
+    bool silent = false,
+  }) async {
+    final productId = purchase.productID;
+    final otherCheckout =
+        state.value.purchasePending &&
+        productId.isNotEmpty &&
+        state.value.activeProductId != productId;
+    if (state.value.pendingProductIds.contains(productId) &&
+        purchase.status != PurchaseStatus.pending) {
+      state.value = state.value.copyWith(
+        pendingProductIds: {...state.value.pendingProductIds}
+          ..remove(productId),
+      );
+    }
     switch (purchase.status) {
       case PurchaseStatus.pending:
         state.value = state.value.copyWith(
-          purchasePending: true,
-          activeProductId: purchase.productID,
-          noticeMessage: 'Waiting for Google Play payment confirmation...',
+          purchasePending: otherCheckout,
+          clearActiveProduct: !otherCheckout,
+          pendingProductIds: {...state.value.pendingProductIds, productId},
           clearError: true,
         );
         return;
 
       case PurchaseStatus.canceled:
+        if (otherCheckout) return;
         state.value = state.value.copyWith(
           purchasePending: false,
           clearActiveProduct: true,
@@ -538,6 +729,7 @@ class BillingService with WidgetsBindingObserver {
         return;
 
       case PurchaseStatus.error:
+        if (otherCheckout) return;
         final message = purchase.error?.message.trim().isNotEmpty == true
             ? purchase.error!.message
             : 'Google Play could not complete the purchase.';
@@ -546,22 +738,26 @@ class BillingService with WidgetsBindingObserver {
           clearActiveProduct: true,
           errorMessage: message,
         );
-        if (purchase.pendingCompletePurchase && isSupportedPlatform) {
-          await _iap.completePurchase(purchase).catchError((Object _) {});
-        }
         return;
 
       case PurchaseStatus.purchased:
       case PurchaseStatus.restored:
-        await _verifyAndFinalizePurchase(purchase);
+        await _verifyAndFinalizePurchase(
+          purchase,
+          silent: silent || otherCheckout,
+        );
         return;
     }
   }
 
-  Future<void> _verifyAndFinalizePurchase(PurchaseDetails purchase) async {
+  Future<void> _verifyAndFinalizePurchase(
+    PurchaseDetails purchase, {
+    required bool silent,
+  }) async {
     final account = AccountService.instance.state.value;
     if (!account.isSignedIn) {
-      _deferredPurchases.add(purchase);
+      _deferredPurchases[purchase.verificationData.serverVerificationData] =
+          purchase;
       state.value = state.value.copyWith(
         purchasePending: false,
         clearActiveProduct: true,
@@ -572,7 +768,14 @@ class BillingService with WidgetsBindingObserver {
     }
 
     final token = purchase.verificationData.serverVerificationData;
+    bool canReport() =>
+        !silent &&
+        AccountService.instance.state.value.signedInUid ==
+            account.signedInUid &&
+        (!state.value.purchasePending ||
+            state.value.activeProductId == purchase.productID);
     if (token.isEmpty) {
+      if (!canReport()) return;
       state.value = state.value.copyWith(
         purchasePending: false,
         clearActiveProduct: true,
@@ -581,7 +784,7 @@ class BillingService with WidgetsBindingObserver {
       return;
     }
 
-    final dedupeKey = '${purchase.productID}:$token';
+    final dedupeKey = '${purchase.productID}:${account.signedInUid}:$token';
     if (!_inFlightTokens.add(dedupeKey)) {
       return;
     }
@@ -591,14 +794,22 @@ class BillingService with WidgetsBindingObserver {
         productId: purchase.productID,
         purchaseToken: token,
         orderId: purchase.purchaseID,
+        silent: silent,
       );
 
       final offer = StoreOfferCatalog.byId(purchase.productID);
-      if (isSupportedPlatform) {
+      if (AccountService.instance.state.value.signedInUid !=
+          account.signedInUid) {
+        return;
+      }
+      if (result.granted && offer?.isCoin == false) {
+        _verifiedAt[token] = DateTime.now();
+      }
+      if (isSupportedPlatform && result.granted) {
         if (offer?.isCoin == true) {
           try {
-            final androidAddition =
-                _iap.getPlatformAddition<InAppPurchaseAndroidPlatformAddition>();
+            final androidAddition = _iap
+                .getPlatformAddition<InAppPurchaseAndroidPlatformAddition>();
             await androidAddition.consumePurchase(purchase);
           } catch (_) {
             // Backend verification already consumes via Play Developer API.
@@ -610,6 +821,7 @@ class BillingService with WidgetsBindingObserver {
         }
       }
 
+      if (!canReport()) return;
       final label = offer?.title ?? purchase.productID;
       final notice = !result.granted
           ? '$label status updated (${result.status ?? 'pending'}).'
@@ -624,6 +836,7 @@ class BillingService with WidgetsBindingObserver {
         clearError: true,
       );
     } catch (err) {
+      if (!canReport()) return;
       state.value = state.value.copyWith(
         purchasePending: false,
         clearActiveProduct: true,
@@ -656,6 +869,11 @@ class BillingService with WidgetsBindingObserver {
     _catalogFuture = null;
     _inFlightTokens.clear();
     _deferredPurchases.clear();
+    _verifiedAt.clear();
+    _accountUid = null;
+    _nextExpiry = null;
+    _paymentRevision++;
+    debugQueryPurchasesOverride = null;
     debugIsAvailableOverride = null;
     debugQueryProductsOverride = null;
     debugLaunchPurchaseOverride = null;

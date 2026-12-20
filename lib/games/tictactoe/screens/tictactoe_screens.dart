@@ -24,6 +24,7 @@ class _TicTacToeGameScreenState extends State<TicTacToeGameScreen> {
       (controller) => controller.gameStatus != GameStatus.playing,
     );
     return GameLifecycle(
+      gameId: 'tictactoe',
       onPause: controller.delay.pause,
       onResume: controller.delay.resume,
       child: Scaffold(

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'reward_test_setup.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +8,7 @@ import 'package:game_nest/games/chess/chess_bot.dart';
 import 'package:game_nest/games/chess/chess_engine.dart';
 import 'package:game_nest/games/chess/chess_game_screen.dart';
 import 'package:game_nest/games/chess/chess_models.dart';
+import 'package:game_nest/games/chess/chess_piece_painter.dart';
 import 'package:game_nest/models/game_model.dart';
 import 'package:game_nest/screens/game_mode_screen.dart';
 
@@ -205,6 +208,89 @@ void main() {
   });
 
   group('ChessGameScreen UI', () {
+    for (final width in [320.0, 360.0]) {
+      testWidgets('all four pawn promotions fit at width $width', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 740);
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: ChessGameScreen(
+              gameMode: GameModeModel(mode: GameMode.friendMode),
+            ),
+          ),
+        );
+        for (final (from, to) in [
+          ('a2', 'a4'), ('h7', 'h5'),
+          ('a4', 'a5'), ('h5', 'h4'),
+          ('a5', 'a6'), ('h4', 'h3'),
+          ('a6', 'b7'), ('h3', 'g2'),
+          ('b7', 'a8'),
+        ]) {
+          await play(tester, from, to);
+        }
+        final pieces = find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(ChessPieceWidget),
+        );
+        expect(pieces.hitTestable(), findsNWidgets(4));
+        expect(tester.takeException(), isNull);
+        await tester.tap(pieces.last);
+        await tester.pumpAndSettle();
+        final board = tester.widget<ChessBoard>(find.byType(ChessBoard));
+        expect(board.board[0][0]?.type, PieceType.knight);
+      });
+    }
+
+    testWidgets('a hint must be legal before offering the reward', (tester) async {
+      ChessMove? suggestion;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChessGameScreen(
+            gameMode: const GameModeModel(mode: GameMode.botMode),
+            botMovePicker: (_, _) async => suggestion,
+          ),
+        ),
+      );
+      for (final move in [
+        null,
+        const ChessMove(from: BoardPos(6, 4), to: BoardPos(2, 4)),
+      ]) {
+        suggestion = move;
+        await tester.tap(find.text('Hint'));
+        await tester.pumpAndSettle();
+        expect(find.text('No hint available for this position.'), findsOneWidget);
+        expect(find.text('Watch ad'), findsNothing);
+        expect(find.textContaining('Spend 5 coins'), findsNothing);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+      }
+    });
+
+    testWidgets('a move during hint search cancels the pending offer', (tester) async {
+      final pending = Completer<ChessMove?>();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChessGameScreen(
+            gameMode: const GameModeModel(
+              mode: GameMode.botMode,
+              difficulty: GameDifficulty.easy,
+            ),
+            botMovePicker: (engine, difficulty) async => difficulty == GameDifficulty.hard
+                ? pending.future
+                : engine.allLegalMoves().first,
+          ),
+        ),
+      );
+      await tester.tap(find.text('Hint'));
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      await play(tester, 'e2', 'e4');
+      pending.complete(const ChessMove(from: BoardPos(6, 3), to: BoardPos(4, 3)));
+      await tester.pumpAndSettle();
+      expect(find.text('Watch ad'), findsNothing);
+      expect(find.text('Hint'), findsOneWidget);
+    });
     testWidgets('captured pieces stay in their strip on a narrow screen with large text', (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(320, 740);

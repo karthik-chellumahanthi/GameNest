@@ -27,6 +27,7 @@ class TubeSort extends Session {
   }
 
   static const int _capacity = 4;
+  static const _pourDuration = .22;
 
   static const List<Color> _liquids = [
     Color(0xFFEF476F), // 0 crimson coral
@@ -67,7 +68,7 @@ class TubeSort extends Session {
   double get aspect => columns / rows;
 
   @override
-  bool get needsTick => !finished && _pourAnim > 0;
+  bool get continuous => !finished && _pourAnim > 0;
 
   @override
   String get status => 'Moves $_moves';
@@ -149,6 +150,8 @@ class TubeSort extends Session {
     }
     _moves = max(0, _moves - 1);
     _selectedTube = null;
+    _justPouredTo = null;
+    _pourAnim = 0;
   }
 
   List<List<int>> _generatePuzzle(int colors) {
@@ -171,20 +174,14 @@ class TubeSort extends Session {
         return tubes;
       }
     }
-    // Guaranteed fallback via valid inverse splits.
-    final fallback = <List<int>>[
-      for (int c = 0; c < colors; c++) List<int>.filled(_capacity, c),
+    // Rotate the top layer. Park the first layer in a spare tube, then
+    // unwind the cycle from the final tube back to the first.
+    return [
+      for (int c = 0; c < colors; c++)
+        [for (int i = 1; i < _capacity; i++) c, (c + 1) % colors],
       [],
       [],
     ];
-    for (int i = 0; i < colors; i++) {
-      final next = (i + 1) % colors;
-      final a = fallback[i].removeLast();
-      final b = fallback[next].removeLast();
-      fallback[i].add(b);
-      fallback[next].add(a);
-    }
-    return fallback;
   }
 
   bool _isSolvable(List<List<int>> start) {
@@ -276,7 +273,7 @@ class TubeSort extends Session {
     _moves += 1;
     _selectedTube = null;
     _justPouredTo = to;
-    _pourAnim = 0.22;
+    _pourAnim = _pourDuration;
 
     if (_allSorted(_tubes)) {
       result = 'Puzzle solved!';
@@ -447,13 +444,12 @@ class TubeSort extends Session {
 
     // Rim & glass outline
     final complete = _isTubeComplete(layers);
+    final glow = justPoured ? _pourAnim / _pourDuration : 0.0;
     final borderColor = selected
         ? const Color(0xFFFFD166)
-        : (complete
-            ? const Color(0xFF06D6A0)
-            : (justPoured
-                ? Colors.white70
-                : Colors.white.withValues(alpha: 0.42)));
+        : complete
+        ? const Color(0xFF06D6A0)
+        : Colors.white.withValues(alpha: .42 + .28 * glow);
     c.drawRRect(
       body,
       Paint()

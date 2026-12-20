@@ -99,6 +99,7 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
   Widget build(BuildContext context) {
     final controller = _controller;
     return GameLifecycle(
+      gameId: 'memory',
       onPause: controller.delay.pause,
       onResume: controller.delay.resume,
       child: Scaffold(

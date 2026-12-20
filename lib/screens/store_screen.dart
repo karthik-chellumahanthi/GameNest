@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../services/account_service.dart';
 import '../services/billing_service.dart';
@@ -32,6 +33,25 @@ class _StoreScreenState extends State<StoreScreen> {
     Navigator.of(
       context,
     ).push(MaterialPageRoute<void>(builder: (_) => const StoreTermsScreen()));
+  }
+
+  Future<void> _manageSubscriptions() async {
+    try {
+      if (await launchUrl(
+        Uri.https('play.google.com', '/store/account/subscriptions'),
+        mode: LaunchMode.externalApplication,
+      )) {
+        return;
+      }
+    } catch (_) {
+      // Some devices have no application registered for Play links.
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Open Google Play, then Payments & subscriptions → Subscriptions.'),
+      ),
+    );
   }
 
   Future<void> _onOfferTap(
@@ -71,10 +91,7 @@ class _StoreScreenState extends State<StoreScreen> {
         initialSignUp: true,
       );
       if (!signedIn || !context.mounted) return;
-      final refreshedBilling = BillingService.instance.state.value;
-      if (refreshedBilling.hasProduct(offer.productId)) {
-        await _launchPurchaseFlow(context, offer: offer, displayPrice: displayPrice);
-      }
+      await _launchPurchaseFlow(context, offer: offer, displayPrice: displayPrice);
       return;
     }
 
@@ -111,9 +128,18 @@ class _StoreScreenState extends State<StoreScreen> {
         ? 'Account ID $accountCode'
         : 'your GameNest account';
 
-    final result = await BillingService.instance.purchaseOffer(offer);
+    final result = await BillingService.instance.purchaseOffer(
+      offer,
+      canLaunch: () => context.mounted && ModalRoute.of(context)?.isCurrent == true,
+    );
     if (!context.mounted) return;
 
+    if (result == BillingLaunchResult.passAlreadyOwned) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('You already have an active or pending pass. Check your purchases in Google Play.')),
+      );
+      return;
+    }
     if (result == BillingLaunchResult.storeUnavailable ||
         result == BillingLaunchResult.productUnavailable) {
       final reason = result == BillingLaunchResult.storeUnavailable
@@ -163,6 +189,8 @@ class _StoreScreenState extends State<StoreScreen> {
               builder: (context, _) {
                 final account = AccountService.instance.state.value;
                 final billing = BillingService.instance.state.value;
+                final grants = account.effectivePass.currentGrants().toList();
+                final hasSubscription = grants.any((pass) => pass.passType != 'lifetime');
                 return SingleChildScrollView(
                   reverse: widget.openAtCoins,
                   padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
@@ -206,6 +234,13 @@ class _StoreScreenState extends State<StoreScreen> {
                           initialSignUp: true,
                         ),
                       ),
+                      if (billing.pendingProductIds.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: Text(
+                            'Waiting for Google Play payment confirmation for ${billing.pendingProductIds.map((id) => StoreOfferCatalog.byId(id)?.title ?? id).join(', ')}. Use Restore Purchases to check again.',
+                          ),
+                        ),
                       const SizedBox(height: 14),
                       Container(
                         padding: const EdgeInsets.all(22),
@@ -238,6 +273,21 @@ class _StoreScreenState extends State<StoreScreen> {
                         ),
                       ),
                       const SizedBox(height: 12),
+                      if (hasSubscription) ...[
+                        Text(
+                          grants.length > 1
+                              ? 'You have overlapping passes. Check Google Play for subscriptions that may still renew.'
+                              : 'To switch passes, cancel renewal in Google Play and wait for your current pass to end.',
+                        ),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: _manageSubscriptions,
+                            icon: const Icon(Icons.open_in_new),
+                            label: const Text('Manage subscriptions'),
+                          ),
+                        ),
+                      ],
                       for (final offer in StoreOfferCatalog.passes)
                         _OfferCard(
                           icon: switch (offer.productId) {
@@ -246,11 +296,15 @@ class _StoreScreenState extends State<StoreScreen> {
                             _ => Icons.all_inclusive,
                           },
                           name: offer.title,
-                          subtitle: offer.subtitle,
+                          subtitle: grants.any((grant) => grant.productId == offer.productId)
+                              ? 'Active on this account'
+                              : grants.isNotEmpty
+                              ? 'Already covered by your pass'
+                              : offer.subtitle,
                           price: billing.priceForOffer(offer),
                           busy: billing.purchasePending &&
                               billing.activeProductId == offer.productId,
-                          onTap: billing.purchasePending
+                          onTap: billing.blocksOffer(offer, account)
                               ? null
                               : () => _onOfferTap(
                                     context,
@@ -276,7 +330,7 @@ class _StoreScreenState extends State<StoreScreen> {
                           isCoin: true,
                           busy: billing.purchasePending &&
                               billing.activeProductId == offer.productId,
-                          onTap: billing.purchasePending
+                          onTap: billing.blocksOffer(offer, account)
                               ? null
                               : () => _onOfferTap(
                                     context,

@@ -25,6 +25,10 @@ class StoreTermsScreen extends StatelessWidget {
       'The Monthly Pass covers one billing month and the Yearly Pass covers one billing year. Both renew automatically unless you cancel before the next renewal in Google Play under Payments & subscriptions. Access continues through the active paid period and any Google Play billing grace period, and ends if the subscription expires, enters account hold, is paused, or is refunded or revoked. Google Play shows the final price before you confirm.',
     ),
     (
+      'Changing passes',
+      'While a pass is active, GameNest blocks new pass purchases. To change plans, manage your renewal in Google Play and choose another pass after your existing coverage ends. If you already have multiple passes, check each subscription in Google Play. Buying a Lifetime Pass does not cancel an existing subscription.',
+    ),
+    (
       'Lifetime Pass',
       'The Lifetime Pass is a one-time purchase that lasts for as long as the GameNest service operates, subject to the coverage above. “Lifetime” refers to the GameNest service. The app and individual games may be retired.',
     ),

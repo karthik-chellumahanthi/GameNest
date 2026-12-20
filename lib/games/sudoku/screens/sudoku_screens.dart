@@ -141,6 +141,7 @@ class _SudokuGameState extends State<SudokuGameScreenGame> {
   Widget build(BuildContext context) {
     final controller = context.read<SudokuController>();
     return GameLifecycle(
+      gameId: 'sudoku',
       onPause: controller.pause,
       onResume: controller.resume,
       child: Scaffold(

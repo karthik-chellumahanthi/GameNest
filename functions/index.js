@@ -1,5 +1,5 @@
 const crypto = require('node:crypto');
-const { rewardPrice, shouldApplySubscription, matchesRewardDebit, isSubscriptionEntitled } = require('./reward-policy');
+const { rewardPrice, summarizePass, matchesRewardDebit, isSubscriptionEntitled } = require('./reward-policy');
 const { setGlobalOptions } = require('firebase-functions/v2');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onMessagePublished } = require('firebase-functions/v2/pubsub');
@@ -151,9 +151,50 @@ async function ensurePassPolicyDoc() {
   };
 }
 
-function computeCoveredGameIds(excludedGameIds) {
-  const excluded = new Set(excludedGameIds);
-  return CURRENT_GAME_IDS.filter((id) => !excluded.has(id));
+async function readLiveAccount(tx, userRef) {
+  const user = await tx.get(userRef);
+  if (!user.exists || (await tx.get(db.collection('accountDeletionJobs').doc(userRef.id))).exists) {
+    throw new HttpsError('not-found', 'Account is unavailable or being deleted.');
+  }
+  return user.data();
+}
+
+function passGrant(purchase) {
+  return {
+    activePurchaseId: purchase.purchaseId,
+    productId: purchase.productId,
+    passType: purchase.passType,
+    isActive: true,
+    status: purchase.status,
+    purchasedAt: purchase.startedAt,
+    startsAt: purchase.startedAt,
+    expiresAt: purchase.expiresAt || null,
+    autoRenewing: purchase.autoRenewing === true,
+    includeFutureGames: purchase.includeFutureGames !== false,
+    coveredGameIds: purchase.coveredGameIds || [],
+    excludedGameIds: purchase.excludedGameIds || [],
+  };
+}
+
+// Older profiles only held one pass. Recover the current order for each
+// token once, without reactivating obsolete orders from purchase history.
+async function readPassGrants(tx, userRef, current) {
+  if (Array.isArray(current.activeGrants)) return current.activeGrants;
+  const grants = new Map();
+  if (current.isActive) grants.set(current.activePurchaseId, current);
+  const tokens = await tx.get(db.collection('purchaseTokens')
+    .where('uid', '==', userRef.id).where('purchaseType', '==', 'pass'));
+  for (const doc of tokens.docs) {
+    const token = doc.data();
+    if (!token.purchaseId) continue;
+    if (!token.granted) {
+      grants.delete(token.purchaseId);
+      continue;
+    }
+    const saved = await tx.get(userRef.collection('purchases').doc(token.purchaseId));
+    if (saved.exists) grants.set(token.purchaseId, passGrant(saved.data()));
+  }
+  return [...grants.values()];
 }
 
 async function deleteCollectionInBatches(colRef) {
@@ -235,6 +276,9 @@ exports.ensureUserAccount = onCall(async (request) => {
 
   const result = await db.runTransaction(async (tx) => {
     const userSnap = await tx.get(userRef);
+    if ((await tx.get(db.collection('accountDeletionJobs').doc(uid))).exists) {
+      throw new HttpsError('failed-precondition', 'Account deletion is in progress.');
+    }
     const now = Timestamp.now();
 
     if (userSnap.exists) {
@@ -247,16 +291,9 @@ exports.ensureUserAccount = onCall(async (request) => {
       };
 
       const pass = existing.adFreePass;
-      if (
-        pass?.isActive &&
-        pass.expiresAt &&
-        pass.expiresAt.toMillis() <= now.toMillis()
-      ) {
-        updates.adFreePass = {
-          ...pass,
-          isActive: false,
-          status: 'expired',
-        };
+      if (pass && (!Array.isArray(pass.activeGrants) || pass.activeGrants.length)) {
+        const grants = await readPassGrants(tx, userRef, pass);
+        updates.adFreePass = summarizePass(grants, pass, now.toMillis());
       }
 
       tx.update(userRef, updates);
@@ -269,9 +306,6 @@ exports.ensureUserAccount = onCall(async (request) => {
 
     // The first Auth lookup may predate a concurrent deletion. Reading the
     // job and user in this transaction also makes Firestore retry on conflict.
-    if ((await tx.get(db.collection('accountDeletionJobs').doc(uid))).exists) {
-      throw new HttpsError('failed-precondition', 'Account deletion is in progress.');
-    }
     await admin.auth().getUser(uid);
     let accountCode = null;
     for (let attempt = 0; attempt < 15; attempt++) {
@@ -322,6 +356,7 @@ exports.ensureUserAccount = onCall(async (request) => {
         coveredGameIds: [],
         excludedGameIds: [],
         activePurchaseId: null,
+        activeGrants: [],
       },
     };
 
@@ -356,15 +391,7 @@ exports.spendCoins = onCall(async (request) => {
   const userRef = db.collection('users').doc(uid);
 
   return db.runTransaction(async (tx) => {
-    const userSnap = await tx.get(userRef);
-    if (!userSnap.exists) {
-      throw new HttpsError(
-        'not-found',
-        'Account profile not initialized. Please sign in again.',
-      );
-    }
-
-    const userData = userSnap.data();
+    const userData = await readLiveAccount(tx, userRef);
 
     const txRef = cleanRequestId
       ? userRef.collection('coinTransactions').doc(cleanRequestId)
@@ -448,16 +475,25 @@ exports.requestAccountDeletion = onCall(async (request) => {
   }
 
   const userRef = db.collection('users').doc(uid);
-  const userSnap = await userRef.get();
-  const accountCode = userSnap.exists ? userSnap.data()?.accountCode : null;
-
-  await db.collection('accountDeletionJobs').doc(uid).set({ accountCode: accountCode ?? null }, { merge: true });
+  const accountCode = await db.runTransaction(async (tx) => {
+    const user = await tx.get(userRef);
+    const code = user.data()?.accountCode ?? null;
+    // All account writers read this marker before creating history or grants.
+    tx.set(db.collection('accountDeletionJobs').doc(uid), { accountCode: code });
+    return code;
+  });
   await purgeSingleUser(uid, accountCode);
   return { deleted: true };
 });
 
 function hashPurchaseToken(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+// A single Play token may be renewed repeatedly. Keep a per-order marker
+// even if the refund arrives before the renewal is recorded in Firestore.
+function voidedOrderRef(tokenRef, orderId) {
+  return tokenRef.collection('voidedOrders').doc(hashPurchaseToken(orderId));
 }
 
 function getAndroidPublisherClient() {
@@ -480,7 +516,7 @@ function getAndroidPublisherClient() {
     return google.androidpublisher({ version: 'v3', auth });
   }
 
-  if (process.env.GOOGLE_PLAY_USE_ADC === 'true') {
+  if (process.env.GOOGLE_PLAY_USE_ADC?.trim().toLowerCase() !== 'false') {
     const { google } = require('googleapis');
     const auth = new google.auth.GoogleAuth({
       scopes: ['https://www.googleapis.com/auth/androidpublisher'],
@@ -538,6 +574,12 @@ async function fetchVerifiedSubscription(
         'not-found',
         'Subscription purchase token was not found in Google Play.',
       );
+    }
+    if (code === 400) {
+      throw new HttpsError('invalid-argument', 'Google Play rejected the subscription details.');
+    }
+    if (code === 401 || code === 403) {
+      throw new HttpsError('permission-denied', 'Google Play verification is not authorized.');
     }
     throw new HttpsError(
       'internal',
@@ -657,142 +699,116 @@ async function fetchVerifiedOneTimeProduct(
   };
 }
 
-async function syncSubscriptionToUser({
-  uid,
-  passProduct,
-  subInfo,
-  tokenHash,
-  policy,
-  fallbackOrderId = null,
-  forcedStatus = null,
+async function syncPassToUser({
+  uid, passProduct, tokenHash, policy, info, revision, revoked = false,
 }) {
   const userRef = db.collection('users').doc(uid);
   const tokenRef = db.collection('purchaseTokens').doc(tokenHash);
-  const coveredGameIds = computeCoveredGameIds(policy.excludedGameIds);
-  const effectiveStatus = forcedStatus || subInfo.status;
-  const entitled =
-    forcedStatus === 'revoked'
-      ? false
-      : isSubscriptionEntitled(
-          effectiveStatus,
-          subInfo.expiresAt ? subInfo.expiresAt.toMillis() : null,
-        );
-  const effectiveOrderId = subInfo.orderId || fallbackOrderId || null;
-  const now = Timestamp.now();
-
   return db.runTransaction(async (tx) => {
-    const userSnap = await tx.get(userRef);
-    if (!userSnap.exists) {
-      throw new HttpsError('not-found', 'Account record not found.');
+    const userData = await readLiveAccount(tx, userRef);
+    const prior = (await tx.get(tokenRef)).data();
+    if (prior?.uid && prior.uid !== uid) {
+      throw new HttpsError('already-exists', 'This Google Play purchase is already claimed by another account.');
     }
-    const userData = userSnap.data();
-
-    const tokenSnap = await tx.get(tokenRef);
-    const existingToken = tokenSnap.exists ? tokenSnap.data() : null;
-    if (existingToken && existingToken.uid !== uid) {
-      throw new HttpsError(
-        'already-exists',
-        'This Google Play purchase token is already claimed by another account.',
-      );
+    // Only Play-confirmed order IDs can establish a new billing cycle.
+    const orderId = info.orderId || prior?.lastOrderId || null;
+    const newCycle = Boolean(passProduct.isSubscription && orderId &&
+      prior?.lastOrderId && prior.lastOrderId !== orderId);
+    if (prior?.status === 'revoked' && !newCycle) {
+      return { purchaseId: prior.purchaseId || null, productId: passProduct.productId,
+        granted: false, status: 'revoked' };
     }
-
-    let purchaseId = existingToken?.purchaseId || null;
-    // A later restore of the same revoked token must not re-grant grace.
-    if (existingToken?.status === 'revoked' && !forcedStatus) {
-      return { purchaseId, productId: passProduct.productId, granted: false, status: 'revoked' };
+    if (passProduct.isSubscription && orderId && prior?.lastOrderId !== orderId &&
+        (await tx.get(voidedOrderRef(tokenRef, orderId))).exists) {
+      return { purchaseId: null, productId: passProduct.productId, granted: false, status: 'revoked' };
     }
-    const isNewCycleOrder =
-      Boolean(effectiveOrderId) &&
-      existingToken?.lastOrderId &&
-      existingToken.lastOrderId !== effectiveOrderId;
-
-    if (!purchaseId || isNewCycleOrder) {
-      purchaseId = userRef.collection('purchases').doc().id;
-    }
-    const purchaseRef = userRef.collection('purchases').doc(purchaseId);
-
-    const startsAt = subInfo.startsAt || now;
-    const expiresAt = subInfo.expiresAt || null;
-
-    if (!existingToken || isNewCycleOrder) {
-      tx.set(purchaseRef, {
-        purchaseId,
-        uid,
-        accountCode: userData.accountCode,
-        purchaseType: 'pass',
-        productId: passProduct.productId,
-        passType: passProduct.passType,
-        status: effectiveStatus,
-        orderId: effectiveOrderId,
-        priceInr: passProduct.priceInr,
-        startedAt: startsAt,
-        expiresAt,
-        autoRenewing: subInfo.autoRenewing,
-        includeFutureGames: policy.includeCurrentAndFutureByDefault,
-        coveredGameIds,
-        excludedGameIds: policy.excludedGameIds,
-        createdAt: now,
-        updatedAt: now,
-      });
-    } else {
-      tx.set(
-        purchaseRef,
-        {
-          status: effectiveStatus,
-          expiresAt,
-          autoRenewing: subInfo.autoRenewing,
-          orderId: effectiveOrderId,
-          updatedAt: now,
-        },
-        { merge: true },
-      );
+    if (revision !== undefined && (prior?.revision || 0) !== revision) {
+      // A concurrent verification committed while Play was being queried.
+      // Fetch fresh Play state instead of retrying a stale snapshot.
+      throw new HttpsError('aborted', 'The purchase changed during verification.');
     }
 
-    tx.set(
-      tokenRef,
-      {
-        uid,
-        productId: passProduct.productId,
-        purchaseType: 'pass',
-        passType: passProduct.passType,
-        purchaseId,
-        lastOrderId: effectiveOrderId,
-        granted: entitled,
-        status: effectiveStatus,
-        createdAt: existingToken?.createdAt || now,
-        updatedAt: now,
-      },
-      { merge: true },
-    );
-
-    const currentPass = userData.adFreePass || {};
-    if (shouldApplySubscription(currentPass, purchaseId, existingToken?.purchaseId, entitled)) {
-      tx.update(userRef, {
-        adFreePass: {
-          isActive: entitled,
-          passType: passProduct.passType,
-          productId: passProduct.productId,
-          status: effectiveStatus,
-          purchasedAt: currentPass.purchasedAt || startsAt,
-          startsAt,
-          expiresAt,
-          autoRenewing: subInfo.autoRenewing,
-          includeFutureGames: policy.includeCurrentAndFutureByDefault,
-          coveredGameIds,
-          excludedGameIds: policy.excludedGameIds,
-          activePurchaseId: purchaseId,
-        },
-        updatedAt: now,
-      });
-    }
-
-    return {
-      purchaseId,
+    const purchases = userRef.collection('purchases');
+    const previous = prior?.purchaseId ? (await tx.get(purchases.doc(prior.purchaseId))).data() : null;
+    const purchaseRef = previous && !newCycle ? purchases.doc(prior.purchaseId) : purchases.doc();
+    const current = userData.adFreePass || {};
+    const grants = await readPassGrants(tx, userRef, current);
+    const now = Timestamp.now();
+    const status = revoked ? 'revoked' : info.status;
+    const purchase = {
+      purchaseId: purchaseRef.id,
+      uid,
+      accountCode: userData.accountCode,
+      purchaseType: 'pass',
       productId: passProduct.productId,
-      granted: entitled,
-      status: effectiveStatus,
+      passType: passProduct.passType,
+      status,
+      orderId,
+      priceInr: passProduct.priceInr,
+      startedAt: previous?.startedAt || info.startsAt || now,
+      expiresAt: info.expiresAt || null,
+      autoRenewing: !revoked && info.autoRenewing,
+      includeFutureGames: previous?.includeFutureGames ?? policy.includeCurrentAndFutureByDefault,
+      coveredGameIds: previous?.coveredGameIds ?? CURRENT_GAME_IDS,
+      excludedGameIds: previous?.excludedGameIds ?? policy.excludedGameIds.filter((id) => !CURRENT_GAME_IDS.includes(id)),
+      createdAt: (!newCycle && previous?.createdAt) || now,
+      updatedAt: now,
+    };
+    const grant = passGrant(purchase);
+    grant.isActive = passProduct.isSubscription
+      ? isSubscriptionEntitled(status, info.expiresAt?.toMillis(), now.toMillis())
+      : status === 'active';
+    const others = grants.filter((item) => item.activePurchaseId !== prior?.purchaseId);
+    const adFreePass = summarizePass([...others, grant], grant, now.toMillis());
+
+    tx.set(purchaseRef, purchase, { merge: true });
+    tx.set(tokenRef, {
+      uid,
+      productId: passProduct.productId,
+      purchaseType: 'pass',
+      passType: passProduct.passType,
+      purchaseId: purchase.purchaseId,
+      lastOrderId: orderId,
+      granted: grant.isActive,
+      status,
+      revision: (prior?.revision || 0) + 1,
+      createdAt: prior?.createdAt || now,
+      updatedAt: now,
+    }, { merge: true });
+    tx.update(userRef, { adFreePass, updatedAt: now });
+    return {
+      purchaseId: purchase.purchaseId,
+      productId: passProduct.productId,
+      granted: grant.isActive,
+      restored: Boolean(previous && !newCycle),
+      status,
     };
   });
+}
+
+async function refreshSubscription({ publisher, uid, passProduct, purchaseToken, tokenHash, policy, revoked = false }) {
+  const tokenRef = db.collection('purchaseTokens').doc(tokenHash);
+  for (let attempt = 0; ; attempt++) {
+    const revision = (await tokenRef.get()).data()?.revision || 0;
+    const info = await fetchVerifiedSubscription(publisher, passProduct.productId, purchaseToken, uid);
+    try {
+      const result = await syncPassToUser({
+        uid, passProduct, tokenHash, policy, info, revision,
+        revoked: revoked && !info.entitled,
+      });
+      if (result.granted && !info.acknowledged) {
+        await publisher.purchases.subscriptions.acknowledge({
+          packageName: PLAY_PACKAGE_NAME,
+          subscriptionId: passProduct.productId,
+          token: purchaseToken,
+          requestBody: { developerPayload: uid },
+        });
+      }
+      return result;
+    } catch (error) {
+      if (error.code !== 'aborted' || attempt >= 2) throw error;
+    }
+  }
 }
 
 /**
@@ -837,10 +853,10 @@ exports.verifyPlayPurchase = onCall(async (request) => {
   const tokenHash = hashPurchaseToken(purchaseToken);
   const tokenRef = db.collection('purchaseTokens').doc(tokenHash);
   const existingTokenSnap = await tokenRef.get();
-  if (existingTokenSnap.data()?.status === 'revoked') {
+  if (existingTokenSnap.data()?.status === 'revoked' && !passProduct?.isSubscription) {
     throw new HttpsError('failed-precondition', 'This purchase has been revoked.');
   }
-  if (existingTokenSnap.exists && existingTokenSnap.data()?.uid !== uid) {
+  if (existingTokenSnap.data()?.uid && existingTokenSnap.data().uid !== uid) {
     throw new HttpsError(
       'already-exists',
       'This Google Play purchase token has already been claimed by another account.',
@@ -850,34 +866,7 @@ exports.verifyPlayPurchase = onCall(async (request) => {
   const policy = await ensurePassPolicyDoc();
 
   if (passProduct?.isSubscription) {
-    const subInfo = await fetchVerifiedSubscription(
-      publisher,
-      passProduct.productId,
-      purchaseToken,
-      uid,
-    );
-
-    const result = await syncSubscriptionToUser({
-      uid,
-      passProduct,
-      subInfo,
-      tokenHash,
-      policy,
-      fallbackOrderId: clientOrderId,
-    });
-
-    if (result.granted && !subInfo.acknowledged) {
-      await publisher.purchases.subscriptions.acknowledge({
-        packageName: PLAY_PACKAGE_NAME,
-        subscriptionId: passProduct.productId,
-        token: purchaseToken,
-        requestBody: {
-          developerPayload: uid,
-        },
-      });
-    }
-
-    return result;
+    return refreshSubscription({ publisher, uid, passProduct, purchaseToken, tokenHash, policy });
   }
 
   const productInfo = await fetchVerifiedOneTimeProduct(
@@ -890,91 +879,14 @@ exports.verifyPlayPurchase = onCall(async (request) => {
   const now = Timestamp.now();
 
   if (passProduct) {
-    const coveredGameIds = computeCoveredGameIds(policy.excludedGameIds);
-    const result = await db.runTransaction(async (tx) => {
-      const freshUser = await tx.get(userRef);
-      const userData = freshUser.data();
-
-      const tokenSnap = await tx.get(tokenRef);
-      const existingToken = tokenSnap.exists ? tokenSnap.data() : null;
-      if (existingToken?.status === 'revoked') {
-        throw new HttpsError('failed-precondition', 'This purchase has been revoked.');
-      }
-      if (existingToken && existingToken.uid !== uid) {
-        throw new HttpsError(
-          'already-exists',
-          'This Google Play purchase token has already been claimed.',
-        );
-      }
-
-      const purchaseId =
-        existingToken?.purchaseId || userRef.collection('purchases').doc().id;
-      const purchaseRef = userRef.collection('purchases').doc(purchaseId);
-      const startedAt = Timestamp.fromMillis(productInfo.purchaseTimeMs);
-
-      if (!existingToken) {
-        tx.set(purchaseRef, {
-          purchaseId,
-          uid,
-          accountCode: userData.accountCode,
-          purchaseType: 'pass',
-          productId: passProduct.productId,
-          passType: passProduct.passType,
-          status: 'active',
-          orderId: effectiveOrderId,
-          priceInr: passProduct.priceInr,
-          startedAt,
-          expiresAt: null,
-          autoRenewing: false,
-          includeFutureGames: policy.includeCurrentAndFutureByDefault,
-          coveredGameIds,
-          excludedGameIds: policy.excludedGameIds,
-          createdAt: now,
-          updatedAt: now,
-        });
-      }
-
-      tx.set(
-        tokenRef,
-        {
-          uid,
-          productId: passProduct.productId,
-          purchaseType: 'pass',
-          passType: passProduct.passType,
-          purchaseId,
-          lastOrderId: effectiveOrderId,
-          granted: true,
-          status: 'active',
-          createdAt: existingToken?.createdAt || now,
-          updatedAt: now,
-        },
-        { merge: true },
-      );
-
-      tx.update(userRef, {
-        adFreePass: {
-          isActive: true,
-          passType: passProduct.passType,
-          productId: passProduct.productId,
-          status: 'active',
-          purchasedAt: startedAt,
-          startsAt: startedAt,
-          expiresAt: null,
-          autoRenewing: false,
-          includeFutureGames: policy.includeCurrentAndFutureByDefault,
-          coveredGameIds,
-          excludedGameIds: policy.excludedGameIds,
-          activePurchaseId: purchaseId,
-        },
-        updatedAt: now,
-      });
-
-      return {
-        purchaseId,
-        productId: passProduct.productId,
-        granted: true,
-        restored: Boolean(existingToken),
-      };
+    const result = await syncPassToUser({
+      uid, passProduct, tokenHash, policy,
+      info: {
+        status: 'active',
+        startsAt: Timestamp.fromMillis(productInfo.purchaseTimeMs),
+        autoRenewing: false,
+        orderId: effectiveOrderId,
+      },
     });
 
     if (!productInfo.acknowledged) {
@@ -991,8 +903,7 @@ exports.verifyPlayPurchase = onCall(async (request) => {
 
   // Consumable coin pack purchase
   const result = await db.runTransaction(async (tx) => {
-    const freshUser = await tx.get(userRef);
-    const userData = freshUser.data();
+    const userData = await readLiveAccount(tx, userRef);
 
     const tokenSnap = await tx.get(tokenRef);
     const existingToken = tokenSnap.exists ? tokenSnap.data() : null;
@@ -1106,27 +1017,48 @@ async function handleVoidedPurchaseRtdn(voided) {
 
   const tokenHash = hashPurchaseToken(token);
   const tokenRef = db.collection('purchaseTokens').doc(tokenHash);
+  const orderId = typeof voided.orderId === 'string' ? voided.orderId.trim() : '';
+  const recordVoidedOrder = (tx) => {
+    if (orderId) tx.set(voidedOrderRef(tokenRef, orderId), { revoked: true });
+  };
 
   await db.runTransaction(async (tx) => {
     const tokenSnap = await tx.get(tokenRef);
     if (!tokenSnap.exists) {
-      tx.set(tokenRef, { granted: false, status: 'revoked', updatedAt: Timestamp.now() });
+      recordVoidedOrder(tx);
+      tx.set(tokenRef, {
+        granted: false, status: 'revoked', lastOrderId: orderId || null,
+        revision: 1, updatedAt: Timestamp.now(),
+      });
       return;
     }
 
     const tokenData = tokenSnap.data();
-    if (tokenData?.status === 'revoked') return;
-
     const uid = tokenData?.uid;
-    if (!uid) return;
+    if (!uid) return recordVoidedOrder(tx);
 
     const userRef = db.collection('users').doc(uid);
-    const userSnap = await tx.get(userRef);
-    if (!userSnap.exists) return;
-    const userData = userSnap.data();
+    const userData = await readLiveAccount(tx, userRef);
     const now = Timestamp.now();
 
     const purchaseId = tokenData.purchaseId;
+    // One subscription token can span multiple billed orders. A void for an
+    // older cycle changes that receipt only, even when delivered repeatedly.
+    const subscription = PASS_CATALOG[tokenData.productId]?.isSubscription;
+    if (subscription && orderId && tokenData.lastOrderId !== orderId) {
+      const history = await tx.get(userRef.collection('purchases').where('orderId', '==', orderId));
+      recordVoidedOrder(tx);
+      for (const order of history.docs) {
+        if (order.data().productId === tokenData.productId && order.data().status !== 'revoked') {
+          tx.update(order.ref, { status: 'revoked', updatedAt: now });
+        }
+      }
+      return;
+    }
+    if (tokenData.status === 'revoked') return;
+    const current = userData.adFreePass || {};
+    const grants = tokenData.purchaseType === 'pass' ? await readPassGrants(tx, userRef, current) : [];
+    if (subscription) recordVoidedOrder(tx);
     if (purchaseId) {
       tx.set(
         userRef.collection('purchases').doc(purchaseId),
@@ -1138,22 +1070,17 @@ async function handleVoidedPurchaseRtdn(voided) {
     tx.update(tokenRef, {
       granted: false,
       status: 'revoked',
+      revision: (tokenData.revision || 0) + 1,
       updatedAt: now,
     });
 
     if (tokenData.purchaseType === 'pass') {
-      const currentPass = userData.adFreePass || {};
-      if (
-        !currentPass.activePurchaseId ||
-        currentPass.activePurchaseId === purchaseId
-      ) {
-        tx.update(userRef, {
-          'adFreePass.isActive': false,
-          'adFreePass.status': 'revoked',
-          'adFreePass.autoRenewing': false,
-          updatedAt: now,
-        });
-      }
+      const remaining = grants.filter((grant) => grant.activePurchaseId !== purchaseId);
+      const revoked = { ...current, status: 'revoked', isActive: false, autoRenewing: false };
+      tx.update(userRef, {
+        adFreePass: summarizePass(remaining, revoked, now.toMillis()),
+        updatedAt: now,
+      });
       return;
     }
 
@@ -1195,69 +1122,52 @@ async function handleVoidedPurchaseRtdn(voided) {
  * Handles Google Play Real-Time Developer Notifications (RTDN) published to
  * Cloud Pub/Sub for subscription renewals, pauses, holds, expirations, and voids.
  */
+async function processPlayNotification(payload) {
+  if (!payload || (payload.packageName && payload.packageName !== PLAY_PACKAGE_NAME)) return;
+  if (payload.testNotification) {
+    console.info('Received Google Play RTDN testNotification');
+    return;
+  }
+  if (payload.voidedPurchaseNotification) {
+    return handleVoidedPurchaseRtdn(payload.voidedPurchaseNotification);
+  }
+  if (payload.oneTimeProductNotification?.notificationType === 2) {
+    return handleVoidedPurchaseRtdn(payload.oneTimeProductNotification);
+  }
+  const notif = payload.subscriptionNotification;
+  if (typeof notif?.purchaseToken !== 'string' || !notif.purchaseToken) return;
+  const purchaseToken = notif.purchaseToken;
+  const tokenHash = hashPurchaseToken(purchaseToken);
+  const token = (await db.collection('purchaseTokens').doc(tokenHash).get()).data();
+  if (!token?.uid) return; // First verification will fetch the current state.
+  const passProduct = PASS_CATALOG[token.productId];
+  if (!passProduct?.isSubscription) return;
+
+  const publisher = getAndroidPublisherClient();
+  if (!publisher) {
+    console.warn('RTDN subscription sync disabled in this environment.');
+    return;
+  }
+  const policy = await ensurePassPolicyDoc();
+  await refreshSubscription({
+    publisher, uid: token.uid, passProduct, purchaseToken, tokenHash, policy,
+    revoked: notif.notificationType === 12,
+  });
+}
+
 exports.handlePlayRtdn = onMessagePublished(
-  { topic: PLAY_RTDN_TOPIC },
+  { topic: PLAY_RTDN_TOPIC, retry: true },
   async (event) => {
-    const payload = parsePubSubPayload(event.data?.message);
-    if (!payload) return;
-
-    if (payload.testNotification) {
-      console.info('Received Google Play RTDN testNotification', {
-        version: payload.testNotification.version,
-      });
-      return;
-    }
-
-    if (payload.voidedPurchaseNotification) {
-      await handleVoidedPurchaseRtdn(payload.voidedPurchaseNotification);
-      return;
-    }
-
-    if (payload.subscriptionNotification) {
-      const notif = payload.subscriptionNotification;
-      const purchaseToken = notif.purchaseToken;
-      if (typeof purchaseToken !== 'string' || !purchaseToken) return;
-
-      const tokenHash = hashPurchaseToken(purchaseToken);
-      const tokenSnap = await db.collection('purchaseTokens').doc(tokenHash).get();
-      if (!tokenSnap.exists) return;
-
-      const tokenData = tokenSnap.data();
-      const uid = tokenData?.uid;
-      const productId = notif.subscriptionId || tokenData?.productId;
-      const passProduct = PASS_CATALOG[productId] || null;
-      if (!uid || !passProduct) return;
-
-      const publisher = getAndroidPublisherClient();
-      if (!publisher) {
-        console.warn('Skipping RTDN subscription sync: Play API credentials not configured.');
+    try {
+      await processPlayNotification(parsePubSubPayload(event.data?.message));
+    } catch (error) {
+      const permanent = ['not-found', 'already-exists', 'invalid-argument', 'permission-denied', 'failed-precondition'];
+      if (error instanceof SyntaxError || permanent.includes(error.code) ||
+          [400, 401, 403, 404, 410].includes(error.response?.status)) {
+        console.warn('Cannot apply Play notification', { eventId: event.id, code: error.code });
         return;
       }
-
-      const subInfo = await fetchVerifiedSubscription(
-        publisher,
-        passProduct.productId,
-        purchaseToken,
-        uid,
-      );
-      const policy = await ensurePassPolicyDoc();
-      // Play sends 12 for revocation and 13 for normal expiration.
-      const forcedStatus = notif.notificationType === 12 ? 'revoked' : null;
-
-      await syncSubscriptionToUser({
-        uid,
-        passProduct,
-        subInfo,
-        tokenHash,
-        policy,
-        forcedStatus,
-      });
-      return;
-    }
-
-    if (payload.oneTimeProductNotification?.notificationType === 2) {
-      // ONE_TIME_PRODUCT_CANCELED -> treat identically to void if not consumed
-      await handleVoidedPurchaseRtdn(payload.oneTimeProductNotification);
+      throw error; // Firestore conflicts, Play outages, rate limits and network failures.
     }
   },
 );

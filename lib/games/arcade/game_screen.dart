@@ -8,7 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/utils/dialog_helper.dart';
-import '../../services/ad_service.dart';
+import '../../core/widgets/game_lifecycle.dart';
 import 'session.dart';
 import 'level_session.dart';
 import '../sliding/sliding.dart';
@@ -34,7 +34,7 @@ class ArcadeScreen extends StatefulWidget {
 }
 
 class _ArcadeState extends State<ArcadeScreen>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver, GamePauseListener {
   late final Setup setup = {
     for (final e in widget.spec.settings.entries) e.key: e.value.first,
   };
@@ -47,6 +47,7 @@ class _ArcadeState extends State<ArcadeScreen>
   bool paused = false, leaving = false;
   bool viewingBoard = false;
   bool _rewardPromptOpen = false;
+  bool _galleryUnlocked = false;
   ui.Image? photo;
   Offset? origin;
   int? pointer;
@@ -55,7 +56,6 @@ class _ArcadeState extends State<ArcadeScreen>
   void initState() {
     super.initState();
     ticker = createTicker(frame);
-    WidgetsBinding.instance.addObserver(this);
     load().then((p) {
       if (mounted) setState(() => prefs = p);
     });
@@ -156,15 +156,14 @@ class _ArcadeState extends State<ArcadeScreen>
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed &&
-        !AdService.instance.isShowingFullScreenAd &&
-        game != null &&
-        !game!.finished) {
+  void pauseForInterruption() {
+    if (game != null && !game!.finished && !paused) {
       game!.cancel();
       setState(() {
         paused = true;
         pointer = null;
+        origin = null;
+        previous = null;
       });
       syncTicker();
     }
@@ -194,7 +193,6 @@ class _ArcadeState extends State<ArcadeScreen>
     brickRepaint.dispose();
     transform.dispose();
     photo?.dispose();
-    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
@@ -202,15 +200,18 @@ class _ArcadeState extends State<ArcadeScreen>
     if (_rewardPromptOpen) return;
     setState(() => _rewardPromptOpen = true);
     try {
-      final accepted = await DialogHelper.showRewardPrompt(
-        context,
-        preserveBanner: false,
-        gameId: widget.spec.id,
-        reason: 'gallery_picture',
-        title: 'Choose a gallery picture',
-        message: 'Watch an ad to choose a picture from your gallery.',
-      );
-      if (!accepted || !mounted) return;
+      // A cancelled picker or unreadable file shouldn't cost a second reward.
+      if (!_galleryUnlocked) {
+        _galleryUnlocked = await DialogHelper.showRewardPrompt(
+          context,
+          preserveBanner: false,
+          gameId: widget.spec.id,
+          reason: 'gallery_picture',
+          title: 'Choose a gallery picture',
+          message: 'Watch an ad to choose a picture from your gallery.',
+        );
+        if (!_galleryUnlocked || !mounted) return;
+      }
 
       final f = await ImagePicker().pickImage(
         source: ImageSource.gallery,
@@ -226,6 +227,7 @@ class _ArcadeState extends State<ArcadeScreen>
         return;
       }
       setState(() {
+        _galleryUnlocked = false;
         photo?.dispose();
         photo = img;
         setup['Tiles'] = 'Picture';
@@ -682,13 +684,14 @@ class _ArcadeState extends State<ArcadeScreen>
                   ContinueRewardButtons(
                     gameId: widget.spec.id,
                     reason: 'continue_round',
-                    onReward: () {
- 
- _grantAdReward(() {
+                    onReward: () => setState(() {
                       pointer = null;
                       origin = null;
+                      previous = null;
                       continueGame();
-                    }); }),
+                      paused = gameplayBlocked;
+                    }),
+                  ),
                   const SizedBox(height: 8),
                 ],
                 if (game.roundResult.isNotEmpty)
@@ -852,19 +855,12 @@ class _ArcadeState extends State<ArcadeScreen>
     final accepted = await decision;
     if (!mounted) return;
     _rewardPromptOpen = false;
-    if (accepted && game == session && !paused && !session.finished) {
-      if (rewarded) {
-        _grantAdReward(run);
-      } else {
-        setState(run);
-      }
+    // An earned reward belongs to this attempt even if Android paused it
+    // while waiting for payment. Leave the timer stopped until Resume.
+    if (accepted && game == session && (rewarded || !paused) && !session.finished) {
+      setState(run);
     }
     syncTicker();
-  }
-
-  void _grantAdReward(VoidCallback reward) {
-    // Run the reward from the rewarded ad callback when ads are wired up.
-    setState(reward);
   }
 
   @override

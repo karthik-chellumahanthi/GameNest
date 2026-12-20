@@ -38,6 +38,18 @@ class _AlwaysDrop extends Fake implements Random {
   int nextInt(int max) => 0;
 }
 
+class _NoShuffle extends Fake implements Random {
+  @override
+  int nextInt(int max) => max - 1;
+}
+
+class _FallbackTubeSort extends TubeSort {
+  _FallbackTubeSort(super.options, super.prefs);
+  final _noShuffle = _NoShuffle();
+  @override
+  Random get random => _noShuffle;
+}
+
 class _GuaranteedDropBricks extends Bricks {
   _GuaranteedDropBricks(super.options, super.prefs);
   @override
@@ -485,6 +497,18 @@ void main() {
     expect(game.tubeCount, count);
     expect(find.text('+1 Tube'), findsOneWidget);
   });
+  test('tube sort fallback can be solved on every difficulty', () {
+    for (final mode in tubeSortSpec.settings['Mode']!) {
+      final game = _FallbackTubeSort({'Mode': mode}, prefs);
+      final colors = game.tubeCount - 2;
+      expect(game.pour(0, colors), 1);
+      for (int i = colors - 1; i >= 1; i--) {
+        expect(game.pour(i, (i + 1) % colors), 1);
+      }
+      expect(game.pour(colors, 1), 1);
+      expect(game.finished, isTrue);
+    }
+  });
   test('tube sort pours matching layers, undoes, and solves', () {
     final g = TubeSort(defaults(tubeSortSpec), prefs);
     g.loadTestTubes([
@@ -496,6 +520,10 @@ void main() {
     // Can pour 1 from tube 0 into empty tube 2
     expect(g.pour(0, 2), 1);
     expect(g.moves, 1);
+    expect(g.continuous, isTrue);
+    g.tick(.23);
+    expect(g.continuous, isFalse);
+    expect(g.needsTick, isFalse);
     // Can pour 0 from tube 1 onto 0s in tube 0
     expect(g.pour(1, 0), 1);
     // Cannot pour mismatched color 1 from tube 2 into full 0-tube 0
@@ -607,6 +635,10 @@ void main() {
     // Initial P2 at (3,3)=27, P1 at (3,4)=28 & (4,3)=35, P2 at (4,4)=36 -> (2,3)=19 flips (3,3)
     expect(g.playCell(19), 1);
     expect(g.boardSnapshot[27], 1);
+    expect(g.continuous, isTrue);
+    g.tick(.23);
+    expect(g.continuous, isFalse);
+    expect(g.needsTick, isFalse);
     expect(g.turn, 2);
     expect(g.finished, false);
   });
@@ -652,6 +684,11 @@ void main() {
     await tester.tap(find.text('Watch ad'));
     await tester.pumpAndSettle();
     expect(pickerCalls, 1);
+    // The picker was cancelled. Retry without watching or spending again.
+    await tester.tap(choose);
+    await tester.pumpAndSettle();
+    expect(pickerCalls, 2);
+    expect(find.text('Watch ad'), findsNothing);
   });
 
   testWidgets('2048 shows Undo above the board and Continue on the result', (

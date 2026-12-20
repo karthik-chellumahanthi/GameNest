@@ -15,6 +15,7 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         createNotificationChannel()
+        PlayReminderReceiver.scheduleBoth(this, keepExisting = true)
     }
 
     private fun createNotificationChannel() {

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_nest/core/utils/connectivity_helper.dart';
 import 'package:game_nest/core/utils/dialog_helper.dart';
@@ -66,6 +67,27 @@ void main() {
     expect(ids[2], isNot(ids[1]));
   });
 
+  test('switching accounts during a debit preserves the original retry ID', () async {
+    final service = AccountService.instance;
+    const first = AccountSnapshot(signedInUid: 'a', cachedCoinBalance: 10);
+    const second = AccountSnapshot(signedInUid: 'b', cachedCoinBalance: 95);
+    service.setStateForTest(first);
+    final ids = <String>[];
+    service.debugDebitTransport = (payload) async {
+      ids.add(payload['requestId'] as String);
+      if (ids.length == 1) service.setStateForTest(second);
+      return {'balanceAfter': 5, 'deduplicated': ids.length > 1};
+    };
+    Future<CoinSpendOutcome> spend() =>
+        service.spendCoins(gameId: 'chess', reason: 'hint');
+    expect((await spend()).status, CoinSpendStatus.notSignedIn);
+    expect(service.state.value.coinBalance, 95);
+    service.setStateForTest(first);
+    expect((await spend()).succeeded, isTrue);
+    expect(service.state.value.coinBalance, 5);
+    expect(ids.last, ids.first);
+  });
+
   testWidgets('Signed-in profile shows loading until account details arrive', (tester) async {
     final accounts = AccountService.instance;
     accounts.setStateForTest(AccountSnapshot(signedInUid: 'uid_test_1'));
@@ -114,6 +136,16 @@ void main() {
         policy: const PassPolicy(
           includeCurrentAndFutureByDefault: true,
           excludedGameIds: ['chess'],
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      activePass.coversGame(
+        'future_game',
+        policy: const PassPolicy(
+          includeCurrentAndFutureByDefault: true,
+          excludedGameIds: ['future_game'],
         ),
       ),
       isFalse,
@@ -222,7 +254,7 @@ void main() {
     expect(tester.getSize(find.byType(GameplayBannerSpace)).height, 0);
     expect(separator, findsNothing);
 
-    // Developer excluding 'chess' in appConfig/passPolicy restores its banner.
+    // A new exclusion cannot revoke games covered when the pass was bought.
     AccountService.instance.setStateForTest(
       AccountService.instance.state.value.copyWith(
         passPolicy: const PassPolicy(
@@ -232,8 +264,59 @@ void main() {
       ),
     );
     await tester.pump();
+    expect(find.byKey(const Key('fake_banner')), findsNothing);
+    expect(separator, findsNothing);
+    AccountService.instance.setStateForTest(const AccountSnapshot());
+    await tester.pump();
     expect(find.byKey(const Key('fake_banner')), findsOneWidget);
     expect(separator, findsOneWidget);
+  });
+
+  test('overlapping grants expire independently after an offline cache round trip', () {
+    final now = DateTime.utc(2026, 1, 1);
+    final expiry = now.add(const Duration(hours: 2));
+    final merged = AdFreePassState.fromMap({
+      'isActive': true,
+      'passType': 'lifetime',
+      'coveredGameIds': ['chess', 'snake'],
+      'activeGrants': [
+        {
+          'isActive': true,
+          'passType': 'lifetime',
+          'coveredGameIds': ['chess'],
+          'includeFutureGames': false,
+        },
+        {
+          'isActive': true,
+          'passType': 'monthly',
+          'coveredGameIds': ['snake'],
+          'includeFutureGames': false,
+          'expiresAt': expiry,
+        },
+      ],
+    });
+    final cached = AdFreePassState.fromMap(merged.toJson());
+    expect(cached.currentGrants(now), hasLength(2));
+    expect(cached.nextExpiry(now)?.isAtSameMomentAs(expiry), isTrue);
+    expect(cached.coversGame('snake', now: now), isTrue);
+    expect(cached.coversGame('snake', now: expiry), isFalse);
+    expect(cached.coversGame('chess', now: expiry), isTrue);
+    expect(cached.nextExpiry(expiry), isNull);
+  });
+
+  test('account deletion requires explicit server confirmation', () async {
+    final service = AccountService.instance;
+    service.setStateForTest(const AccountSnapshot(signedInUid: 'a'));
+    for (final code in ['unauthenticated', 'not-found']) {
+      service.debugRequestDeletionOverride = () async =>
+          throw FirebaseFunctionsException(code: code, message: 'Rejected');
+      await expectLater(service.requestAccountDeletion(), throwsA(anything));
+      expect(service.state.value.signedInUid, 'a');
+      expect(service.state.value.busy, isFalse);
+    }
+    service.debugRequestDeletionOverride = () async => {'deleted': false};
+    await expectLater(service.requestAccountDeletion(), throwsStateError);
+    expect(service.state.value.signedInUid, 'a');
   });
 
   testWidgets('Store guest tap opens auth gate with Google, Email, and Forgot Password', (
@@ -376,6 +459,7 @@ void main() {
       var accountDeleted = false;
       AccountService.instance.debugRequestDeletionOverride = () async {
         accountDeleted = true;
+        return {'deleted': true};
       };
 
       await tester.pumpWidget(const MaterialApp(home: ProfileScreen()));

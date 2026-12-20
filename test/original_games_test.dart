@@ -13,6 +13,7 @@ import 'package:game_nest/games/orbit_hop/orbit_hop.dart';
 import 'package:game_nest/games/signal_sort/signal_sort.dart';
 import 'package:game_nest/games/beat_echo/beat_echo.dart';
 import 'package:game_nest/games/balance_cargo/balance_cargo.dart';
+import 'package:game_nest/games/shadow_courier/shadow_courier.dart';
 import 'package:game_nest/games/pocket_curling/pocket_curling.dart';
 
 void main() {
@@ -55,6 +56,84 @@ void main() {
       }
     },
   );
+  test('every courier map is still winnable after a rewarded rewind', () {
+    final routes = jsonDecode(
+      File('test/fixtures/puzzle_solutions.json').readAsStringSync(),
+    )['shadow_courier'] as List;
+    final game = ShadowCourier({'Mode': 'Classic'}, prefs);
+    for (int level = 0; level < game.levelCount; level++) {
+      game.select(level);
+      var rewound = false;
+      for (final int step in routes[level]) {
+        // Detour into a guard, then finish with the original safe route.
+        if (!rewound) {
+          final position = (game.player, game.moves);
+          for (final (dx, dy) in const [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]) {
+            final trap = game.destination(game.player, dx, dy);
+            if (trap == null || !game.danger(trap)) continue;
+            game.walk(trap);
+            expect(game.canContinueAfterGameOver, isTrue, reason: 'Map $level');
+            game.continueAfterGameOver();
+            expect((game.player, game.moves), position, reason: 'Map $level');
+            rewound = true;
+            break;
+          }
+        }
+        game.walk(step);
+      }
+      expect(rewound, isTrue, reason: 'Map $level');
+      expect(game.levelComplete, isTrue, reason: 'Map $level');
+    }
+  });
+  test('every courier map has distinct patrols that block a clear walk', () {
+    final game = ShadowCourier({'Mode': 'Classic'}, prefs);
+    for (int level = 0; level < game.levelCount; level++) {
+      game.select(level);
+      final blocked = {...game.walls, game.player, game.exit};
+      for (final route in game.patrols) {
+        expect(route.length, greaterThanOrEqualTo(2));
+        for (int i = 0; i < route.length; i++) {
+          expect(route[i], inInclusiveRange(0, game.columns * game.rows - 1));
+          expect(blocked.add(route[i]), isTrue, reason: 'Overlap on map $level');
+          if (i > 0) expect(game.distance(route[i - 1], route[i]), 1);
+        }
+
+        // Each guard must cover a crossing that cannot be bypassed.
+        final visited = {...game.walls, ...route, game.player};
+        final queue = [game.player];
+        for (int i = 0; i < queue.length; i++) {
+          for (final (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)]) {
+            final next = game.destination(queue[i], dx, dy);
+            if (next != null && visited.add(next)) queue.add(next);
+          }
+        }
+        expect(visited, isNot(contains(game.exit)), reason: 'Map $level');
+      }
+    }
+  });
+  test('courier can wait, but cannot wait in a ring or swap with a guard', () {
+    final g = ShadowCourier({'Mode': 'Classic'}, prefs);
+    g.walk(0); // Wall.
+    g.up(g.center(2), Offset.zero); // Tap away from the courier.
+    expect(g.moves, 0);
+    for (final destination in [13, 12]) {
+      g.select(0);
+      g.walk(5);
+      g.walk(9);
+      expect(g.danger(13), isTrue);
+      g.up(g.center(9), Offset.zero);
+      expect(g.danger(13), isFalse);
+      expect(g.continuous, isTrue);
+      g.tick(1);
+      expect(g.continuous, isFalse);
+      expect(g.danger(13), isFalse);
+      expect(g.moves, 3);
+      g.walk(13);
+      expect(g.finished, isFalse);
+      g.walk(destination);
+      expect(g.result, 'Spotted by a sentry');
+    }
+  });
   test('rewarded puzzle hints lead to finished boards', () async {
     for (final mode in lampCircuitSpec.settings['Mode']!) {
       final game = LampCircuit({'Mode':mode},prefs);
@@ -126,6 +205,35 @@ void main() {
     expect(g.score, 1);
     expect(g.sequence.length, 2);
   });
+  test('cargo locks both centre bays until four other crates are placed', () {
+    final g = BalanceCargo({'Mode': 'Classic'}, prefs);
+    void place(int bay) {
+      g.down(const Offset(.5, .2));
+      g.up(Offset((bay + .5) / 8, .7), Offset.zero);
+    }
+
+    place(3);
+    place(4);
+    final queue = (g.weight, g.next);
+    final loads = List.of(g.loads);
+    for (int i = 0; i < 20; i++) {
+      place(3 + i % 2);
+    }
+    expect(g.score, 2);
+    expect(g.loads, loads);
+    expect((g.weight, g.next), queue);
+    expect(g.dropsUntilOpen(3), 3);
+    expect(g.dropsUntilOpen(4), 4);
+    for (final bay in [2, 5, 1]) {
+      g.weight = 1;
+      place(bay);
+    }
+    expect(g.dropsUntilOpen(3), 0);
+    expect(g.dropsUntilOpen(4), 1);
+    place(3);
+    expect(g.score, 6);
+    expect(g.dropsUntilOpen(4), 0);
+  });
   test('cargo can recover during the tilt countdown', () {
     final g = BalanceCargo({'Mode': 'Classic'}, prefs);
     void place(double x) {
@@ -139,7 +247,7 @@ void main() {
     place(.01);
     g.tick(.6);
     expect(g.danger, 0);
-    place(.99);
+    place(.82); // The outermost bay is still locked.
     g.tick(1);
     expect(g.finished, true);
   });

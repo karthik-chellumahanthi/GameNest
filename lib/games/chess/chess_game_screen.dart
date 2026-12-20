@@ -60,7 +60,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
       _isBotMode && !_engine.status.isGameOver && _engine.turn == _botColor;
 
   bool get _canUndoMove {
-    if (_botThinking || !_engine.canUndo) return false;
+    if (_hintPromptOpen || _botThinking || !_engine.canUndo) return false;
     if (_isBotMode && _engine.status.isGameOver) return false;
     if (_isBotMode && _engine.turn == _humanColor) {
       return _engine.moveCount >= 2;
@@ -97,7 +97,9 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
   }
 
   void _onSquareTap(BoardPos pos) {
-    if (_botThinking || _isBotsTurn || _engine.status.isGameOver) return;
+    if (_hintPromptOpen || _botThinking || _isBotsTurn || _engine.status.isGameOver) {
+      return;
+    }
 
     // Check if tapped square is a legal destination for the selected piece.
     final matchingMoves = _legalMovesFromSelected
@@ -143,8 +145,13 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
       barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Promote Pawn'),
-        content: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        scrollable: true,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        contentPadding: const EdgeInsets.fromLTRB(12, 16, 12, 24),
+        content: Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 4,
+          runSpacing: 8,
           children: promoMoves.map((move) {
             return InkWell(
               borderRadius: BorderRadius.circular(10),
@@ -191,9 +198,29 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
   Future<void> _requestHint() async {
     if (!_canRequestHint) return;
     final request = ++_hintGeneration;
-    setState(() => _hintPromptOpen = true);
+    setState(() => _hintLoading = true);
 
     try {
+      final picker = widget.botMovePicker ?? ChessBot.chooseMoveAsync;
+      final move = await picker(_engine, GameDifficulty.hard);
+      if (!mounted ||
+          request != _hintGeneration ||
+          _delay.paused ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      final legalMoves = move == null ? const <ChessMove>[] : _engine.legalMovesFor(move.from);
+      if (move == null || !legalMoves.contains(move)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No hint available for this position.')),
+        );
+        return;
+      }
+
+      setState(() {
+        _hintLoading = false;
+        _hintPromptOpen = true;
+      });
       final accepted = await DialogHelper.showRewardPrompt(
         context,
         gameId: 'chess',
@@ -202,15 +229,6 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
       );
       if (!accepted || !mounted || request != _hintGeneration) return;
 
-      setState(() {
-        _hintPromptOpen = false;
-        _hintLoading = true;
-      });
-      final picker = widget.botMovePicker ?? ChessBot.chooseMoveAsync;
-      final move = await picker(_engine, GameDifficulty.hard);
-      if (!mounted || request != _hintGeneration || move == null) return;
-      final legalMoves = _engine.legalMovesFor(move.from);
-      if (!legalMoves.contains(move)) return;
       setState(() {
         _hintMove = move;
         _selectedSquare = move.from;
@@ -499,6 +517,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
         : null;
 
     return GameLifecycle(
+      gameId: 'chess',
       onPause: _delay.pause,
       onResume: _delay.resume,
       child: Scaffold(
@@ -532,7 +551,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
             IconButton(
               tooltip: 'Restart',
               icon: const Icon(Icons.refresh),
-              onPressed: _confirmRestart,
+              onPressed: _hintPromptOpen ? null : _confirmRestart,
             ),
           ],
         ),

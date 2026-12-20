@@ -9,7 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/utils/dialog_helper.dart';
 import '../../models/game_model.dart';
-import '../../services/ad_service.dart';
+import '../../core/widgets/game_lifecycle.dart';
 import 'orchard.dart';
 import 'orchard_board.dart';
 
@@ -21,7 +21,7 @@ class FruitMergeGameScreen extends StatefulWidget {
 }
 
 class _FruitMergeState extends State<FruitMergeGameScreen>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, GamePauseListener {
   static const keyBest = 'fruit_merge_best';
   static const keyRound = 'fruit_merge_round_v1';
   OrchardBoard? board;
@@ -34,7 +34,6 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     load();
   }
 
@@ -118,7 +117,7 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
     if (!mounted) return;
     if (confirmed) {
       start();
-    } else if (!wasPaused) {
+    } else if (!wasPaused && !gameplayBlocked) {
       pause(false);
     }
   }
@@ -128,13 +127,14 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
     if (previous == null || !previous.model.canContinueAfterGameOver) return;
     previous.model.continueAfterGameOver();
     setState(() {
-      paused = false;
+      paused = gameplayBlocked;
       board = OrchardBoard(
         previous.model,
         changed,
         HapticFeedback.selectionClick,
         waitingForDrop: true,
       )..point(previous.aim / 8);
+      board!.active = !paused;
     });
     unawaited(saveRound());
   }
@@ -176,9 +176,8 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed &&
-        !AdService.instance.isShowingFullScreenAd) {
+  void pauseForInterruption() {
+    if (board != null && !board!.model.over) {
       pause(true);
       unawaited(saveRound());
     }
@@ -205,7 +204,6 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
   void dispose() {
     autosave?.cancel();
     unawaited(saveRound());
-    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
