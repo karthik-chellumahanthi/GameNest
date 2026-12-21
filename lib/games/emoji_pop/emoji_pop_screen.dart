@@ -316,94 +316,115 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              IconButton(
-                onPressed: _confirmExit,
-                icon: const Icon(Icons.arrow_back, color: Colors.white),
-                tooltip: 'Back',
-              ),
-              // Score
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'SCORE',
-                    style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  ScaleTransition(
-                    scale: Tween<double>(begin: 1.0, end: 1.2).animate(
-                      CurvedAnimation(
-                        parent: _scorePopController,
-                        curve: Curves.elasticOut,
+          IconButton(
+            onPressed: _confirmExit,
+            icon: const Icon(Icons.arrow_back, color: Colors.white),
+            tooltip: 'Back',
+          ),
+          // A combo can appear at any point. Keep the three readouts in
+          // their own columns without changing the playfield or Back target.
+          Expanded(
+            child: SizedBox(
+              height: 58,
+              child: FittedBox(
+                alignment: Alignment.centerLeft,
+                fit: BoxFit.scaleDown,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'SCORE',
+                      style: TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
-                    child: Text(
-                      '${game.gameState.score}',
+                    ScaleTransition(
+                      scale: Tween<double>(begin: 1.0, end: 1.2).animate(
+                        CurvedAnimation(
+                          parent: _scorePopController,
+                          curve: Curves.elasticOut,
+                        ),
+                      ),
+                      child: Text(
+                        '${game.gameState.score}',
+                        style: const TextStyle(
+                          color: Colors.amber,
+                          fontSize: 28,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          // Combo (center)
+          Expanded(
+            child: game.gameState.combo == 0
+                ? const SizedBox.shrink()
+                : FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: ScaleTransition(
+                      scale: Tween<double>(begin: 1.2, end: 1.0).animate(
+                        CurvedAnimation(
+                          parent: _scorePopController,
+                          curve: Curves.elasticOut,
+                        ),
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Colors.amber, width: 2),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          'COMBO x${game.gameState.combo}',
+                          style: const TextStyle(
+                            color: Colors.amber,
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+          ),
+          // High score
+          Expanded(
+            child: SizedBox(
+              height: 58,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    const Text(
+                      'HIGH SCORE',
+                      style: TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(
+                      '${lastHighScore ?? 0}',
                       style: const TextStyle(
-                        color: Colors.amber,
+                        color: Colors.cyan,
                         fontSize: 28,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          // Combo (center)
-          if (game.gameState.combo > 0)
-            ScaleTransition(
-              scale: Tween<double>(begin: 1.2, end: 1.0).animate(
-                CurvedAnimation(
-                  parent: _scorePopController,
-                  curve: Curves.elasticOut,
-                ),
-              ),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  border: Border.all(color: Colors.amber, width: 2),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  'COMBO x${game.gameState.combo}',
-                  style: const TextStyle(
-                    color: Colors.amber,
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  ],
                 ),
               ),
             ),
-          // High score
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              const Text(
-                'HIGH SCORE',
-                style: TextStyle(
-                  color: Colors.white70,
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              Text(
-                '${lastHighScore ?? 0}',
-                style: const TextStyle(
-                  color: Colors.cyan,
-                  fontSize: 28,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ],
           ),
         ],
       ),

@@ -574,24 +574,29 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
                   children: [
                     const SizedBox(height: 10),
                     if (_isBotMode)
-                      ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: boardSize),
-                        child: Wrap(
-                          alignment: WrapAlignment.center,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 8,
-                          runSpacing: 6,
-                          children: [
-                            _buildStatusChip(),
-                            if (!_engine.status.isGameOver) _buildHintButton(),
-                            if (_reviewingResult && _canContinueAfterGameOver)
-                              ContinueRewardButtons(
+                      SizedBox(
+                        width: boardSize,
+                        height: kMinInteractiveDimension,
+                        child: _reviewingResult && _canContinueAfterGameOver
+                            ? ContinueRewardButtons(
                                 gameId: 'chess',
-                                reason: 'continue_round',
+                                inline: true,
                                 onReward: _watchAdToContinue,
+                              )
+                            : Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                spacing: 8,
+                                children: [
+                                  Flexible(child: _buildStatusChip()),
+                                  if (!_engine.status.isGameOver)
+                                    ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        maxWidth: boardSize * .47,
+                                      ),
+                                      child: _buildHintButton(),
+                                    ),
+                                ],
                               ),
-                          ],
-                        ),
                       )
                     else
                       _buildStatusChip(),
@@ -634,9 +639,8 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
       onPressed: enabled ? _requestHint : null,
       style: OutlinedButton.styleFrom(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        minimumSize: const Size(0, 32),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        visualDensity: VisualDensity.compact,
+        minimumSize: const Size(0, 38),
+        tapTargetSize: MaterialTapTargetSize.padded,
         side: BorderSide(
           color: _hintMove != null
               ? const Color(0xFF0096C7)
@@ -657,12 +661,15 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
               size: 16,
               color: _hintMove != null ? const Color(0xFF0077B6) : null,
             ),
-      label: Text(
-        label,
-        style: TextStyle(
-          fontSize: 12.5,
-          fontWeight: FontWeight.w600,
-          color: _hintMove != null ? const Color(0xFF0077B6) : null,
+      label: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: _hintMove != null ? const Color(0xFF0077B6) : null,
+          ),
         ),
       ),
     );
@@ -738,7 +745,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: isActive ? Colors.deepPurple : Colors.grey.shade300,
-          width: isActive ? 1.8 : 1,
+          width: 1.8,
         ),
       ),
       child: Row(

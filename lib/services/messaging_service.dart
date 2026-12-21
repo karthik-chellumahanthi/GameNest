@@ -95,7 +95,7 @@ class MessagingService {
     _backgroundHandlerRegistered = true;
   }
 
-  /// Requests notification permission, obtains an FCM token, subscribes to
+  /// Requests notification permission, obtains an installation ID, subscribes to
   /// [generalTopic], and wires foreground/opened-app message listeners.
   Future<void> initialize() {
     return _initFuture ??= _initializeInternal();
@@ -118,15 +118,6 @@ class MessagingService {
           settings.authorizationStatus == AuthorizationStatus.authorized ||
           settings.authorizationStatus == AuthorizationStatus.provisional;
 
-      await _tokenRefreshSub?.cancel();
-      _tokenRefreshSub = messaging.onRegistered.listen((registeredToken) {
-        state.value = state.value.copyWith(token: registeredToken);
-      }, onError: (_) {});
-
-      try {
-        await messaging.register().timeout(const Duration(seconds: 6));
-      } catch (_) {}
-
       await _foregroundSub?.cancel();
       _foregroundSub = FirebaseMessaging.onMessage.listen(
         _handleForegroundMessage,
@@ -139,9 +130,17 @@ class MessagingService {
         onError: (_) {},
       );
 
-      if (authorized) {
-        unawaited(messaging.subscribeToTopic(generalTopic).catchError((Object _) {}));
-      }
+      await listenForRegistration(
+        messaging.onRegistered,
+        authorized: authorized,
+        subscribe: messaging.subscribeToTopic,
+      );
+      // A slow registration must not delay notification tap handling.
+      unawaited(
+        messaging.register().catchError((Object error) {
+          _logMessagingFailure('registration', error);
+        }),
+      );
 
       state.value = state.value.copyWith(
         initialized: true,
@@ -152,16 +151,55 @@ class MessagingService {
       if (initialMessage != null) {
         _handleOpenedMessage(initialMessage);
       }
-    } catch (_) {
+    } catch (error) {
+      _logMessagingFailure('initialization', error);
       state.value = state.value.copyWith(initialized: true);
     }
   }
 
+  @visibleForTesting
+  Future<void> listenForRegistration(
+    Stream<String> registrations, {
+    required bool authorized,
+    required Future<void> Function(String) subscribe,
+  }) async {
+    await _tokenRefreshSub?.cancel();
+    String? subscribedId;
+    _tokenRefreshSub = registrations.listen((id) async {
+      if (id.isEmpty) return;
+      state.value = state.value.copyWith(token: id);
+      // Auto-init and explicit register() can both report the same ID.
+      if (!authorized || subscribedId == id) return;
+      subscribedId = id;
+      try {
+        await subscribe(generalTopic);
+        if (kDebugMode) debugPrint('GameNest FCM: subscribed to $generalTopic');
+      } catch (error) {
+        if (subscribedId == id) subscribedId = null;
+        _logMessagingFailure('topic subscription', error);
+      }
+    }, onError: (Object error) => _logMessagingFailure('registration', error));
+  }
+
+  void _logMessagingFailure(String step, Object error) {
+    if (!kDebugMode) return;
+    // Keep installation IDs and notification payloads out of logs.
+    final code = error is FirebaseException ? error.code : error.runtimeType;
+    final reason = RegExp(
+      r'SERVICE_NOT_AVAILABLE|FIS_AUTH_ERROR|AUTHENTICATION_FAILED|INVALID_SENDER|TOO_MANY_REGISTRATIONS|MISSING_INSTANCEID_SERVICE|API disabled|FCM Registration failed',
+    ).firstMatch(error.toString())?.group(0);
+    debugPrint(
+      'GameNest FCM: $step failed ($code)${reason == null ? '' : ' $reason'}',
+    );
+  }
+
   void _handleForegroundMessage(RemoteMessage message) {
-    final title = message.notification?.title?.trim() ??
+    final title =
+        message.notification?.title?.trim() ??
         (message.data['title'] as String?)?.trim() ??
         'GameNest';
-    final body = message.notification?.body?.trim() ??
+    final body =
+        message.notification?.body?.trim() ??
         (message.data['body'] as String?)?.trim() ??
         '';
     final route = normalizeNotificationRoute(message.data['route']);

@@ -12,6 +12,7 @@ import 'package:game_nest/games/memory/widgets/memory_card_widget.dart';
 import 'package:game_nest/games/number_merge/number_merge.dart';
 import 'package:game_nest/games/sudoku/controllers/sudoku_controller.dart';
 import 'package:game_nest/games/sudoku/data/sudoku_level_data.dart';
+import 'package:game_nest/games/sudoku/widgets/sudoku_widgets.dart';
 import 'package:game_nest/games/tictactoe/controllers/tictactoe_controller.dart';
 import 'package:game_nest/games/tictactoe/models/tictactoe_models.dart';
 import 'package:game_nest/games/tictactoe/widgets/tictactoe_widgets.dart';
@@ -422,6 +423,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Easy'));
     await tester.pumpAndSettle();
+    final initialGrid = tester.getRect(find.byType(SudokuGridWidget));
 
     await tester.tap(find.text('Hint'));
     await tester.pumpAndSettle();
@@ -434,6 +436,7 @@ void main() {
     await tester.tap(find.text('Watch ad'));
     await tester.pumpAndSettle();
     expect(find.text('Cancel hint'), findsOneWidget);
+    expect(tester.getRect(find.byType(SudokuGridWidget)), initialGrid);
     expect(
       find.text('Select an empty cell to reveal the answer'),
       findsOneWidget,
@@ -445,6 +448,7 @@ void main() {
     await tester.pump();
     expect(find.text('Watch ad'), findsNothing);
     expect(cancelHint, findsNothing);
+    expect(tester.getRect(find.byType(SudokuGridWidget)), initialGrid);
     await tester.pumpWidget(const SizedBox());
   });
 

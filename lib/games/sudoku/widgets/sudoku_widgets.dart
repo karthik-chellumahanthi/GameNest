@@ -145,72 +145,114 @@ class SudokuNumberPad extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           child: Column(
             children: [
-              // Hint mode instruction and error messages
-              if (controller.hintMode || controller.hintError != null)
-                Padding(
-                  padding: EdgeInsets.only(bottom: 12),
-                  child: Container(
-                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: controller.hintError != null
-                          ? Colors.red[50]
-                          : Colors.amber[50],
-                      border: Border.all(
-                        color: controller.hintError != null
-                            ? Colors.red
-                            : Colors.amber,
-                        width: 1,
-                      ),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      controller.hintError ??
-                          'Select an empty cell to reveal the answer',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: controller.hintError != null
-                            ? Colors.red[700]
-                            : Colors.amber[900],
-                      ),
+              // A hint uses a cell tap, so use the keypad's existing space for
+              // its instructions. The board and action row stay in place.
+              Stack(
+                alignment: Alignment.center,
+                children: [
+                  Visibility(
+                    visible: !controller.hintMode,
+                    maintainSize: true,
+                    maintainState: true,
+                    maintainAnimation: true,
+                    child: Column(
+                      children: [
+                        for (var row = 0; row < 2; row++)
+                          Row(
+                            children: [
+                              for (var col = 0; col < 5; col++)
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(2),
+                                    child: _key(controller, row * 5 + col + 1),
+                                  ),
+                                ),
+                            ],
+                          ),
+                      ],
                     ),
                   ),
-                ),
-              for (var row = 0; row < 2; row++)
-                Row(
-                  children: [
-                    for (var col = 0; col < 5; col++)
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.all(2),
-                          child: _key(controller, row * 5 + col + 1),
+                  if (controller.hintMode)
+                    Positioned.fill(
+                      child: LayoutBuilder(
+                        builder: (context, bounds) => FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Container(
+                            width: bounds.maxWidth,
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: controller.hintError != null
+                                  ? Colors.red[50]
+                                  : Colors.amber[50],
+                              border: Border.all(
+                                color: controller.hintError != null
+                                    ? Colors.red
+                                    : Colors.amber,
+                                width: 1,
+                              ),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              controller.hintError ??
+                                  'Select an empty cell to reveal the answer',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: controller.hintError != null
+                                    ? Colors.red[700]
+                                    : Colors.amber[900],
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                ],
+              ),
               const SizedBox(height: 8),
-              Wrap(
-                alignment: WrapAlignment.center,
+              Row(
                 spacing: 8,
                 children: [
-                  ElevatedButton.icon(
-                    onPressed: () => _requestHint(context, controller),
-                    icon: Icon(Icons.lightbulb),
-                    label: Text(controller.hintMode ? 'Cancel hint' : 'Hint'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: controller.hintMode
-                          ? Colors.amber
-                          : Colors.blue,
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      onPressed: () => _requestHint(context, controller),
+                      icon: const Icon(Icons.lightbulb, size: 18),
+                      label: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          controller.hintMode ? 'Cancel hint' : 'Hint',
+                        ),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        fixedSize: const Size.fromHeight(48),
+                        foregroundColor: controller.hintMode
+                            ? Colors.black87
+                            : Colors.white,
+                        backgroundColor: controller.hintMode
+                            ? Colors.amber
+                            : Colors.blue.shade700,
+                      ),
                     ),
                   ),
-                  ElevatedButton.icon(
-                    onPressed: () =>
-                        _showRestartConfirmation(context, controller),
-                    icon: Icon(Icons.restart_alt),
-                    label: Text('Restart'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.red,
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      onPressed: () =>
+                          _showRestartConfirmation(context, controller),
+                      icon: const Icon(Icons.restart_alt, size: 18),
+                      label: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('Restart'),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        fixedSize: const Size.fromHeight(48),
+                        backgroundColor: Colors.red.shade700,
+                      ),
                     ),
                   ),
                 ],

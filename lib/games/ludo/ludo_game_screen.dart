@@ -375,6 +375,8 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
               teamLabel != null
                   ? "${current.displayName}'s turn  •  $teamLabel"
                   : "${current.displayName}'s turn",
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
             ),
           ),

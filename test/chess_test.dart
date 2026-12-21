@@ -619,6 +619,7 @@ void main() {
         );
         expect(find.text('Hint'), findsOneWidget);
 
+        final initialBoard = tester.getRect(find.byType(ChessBoard));
         await tester.tap(find.text('Hint'));
         await tester.pumpAndSettle();
         expect(find.text('Watch ad'), findsOneWidget);
@@ -633,6 +634,7 @@ void main() {
 
         // Hint label switches from "Hint" to algebraic suggestion like "e2 → e4".
         expect(find.textContaining('→'), findsOneWidget);
+        expect(tester.getRect(find.byType(ChessBoard)), initialBoard);
         final hintBoard = tester.widget<ChessBoard>(find.byType(ChessBoard));
         expect(ChessEngine().allLegalMoves(), contains(hintBoard.hintMove));
 

@@ -9,6 +9,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/utils/dialog_helper.dart';
 import '../../core/widgets/game_lifecycle.dart';
+import '../../core/widgets/game_header_line.dart';
+import 'game_controls.dart';
 import 'session.dart';
 import 'level_session.dart';
 import '../sliding/sliding.dart';
@@ -19,6 +21,7 @@ import '../bricks/bricks.dart';
 import '../bubble_blast/bubble_blast.dart';
 import '../connect_four/connect_four.dart';
 import '../lamp_circuit/lamp_circuit.dart';
+import '../pipe_garden/pipe_garden.dart';
 import '../mines/mines.dart';
 import '../number_merge/number_merge.dart';
 import '../snake/snake.dart';
@@ -386,6 +389,14 @@ class _ArcadeState extends State<ArcadeScreen>
       activeControls = [for (final (label, _) in actions) label];
     }
     final controls = <String, VoidCallback?>{
+      // These games expose Undo only after the first move. Keep its slot even
+      // when the history is empty so using the last undo cannot move the board.
+      if (!paused &&
+          (game is Sliding ||
+              game is NumberMerge ||
+              game is JumpGarden ||
+              (game is Four && game.options['Match'] == 'Casual')))
+        'Undo': null,
       if (showingResult)
         for (final label in activeControls) label: null,
       for (final (label, run) in actions)
@@ -402,33 +413,42 @@ class _ArcadeState extends State<ArcadeScreen>
     final textTheme = Theme.of(context).textTheme;
     final detail = game.detail;
     final undoInStatusRow = game is Four && controls.containsKey('Undo');
-    final toolbar = controls.entries.where(
-      (entry) => !undoInStatusRow || entry.key != 'Undo',
-    );
-    final status = Wrap(
-      alignment: WrapAlignment.center,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 6,
-      runSpacing: 6,
-      children: [
-        for (final item in game.status.split('·'))
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: colors.primaryContainer,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Text(
-                item.trim(),
-                textAlign: TextAlign.center,
-                style: textTheme.labelLarge?.copyWith(
-                  color: colors.onPrimaryContainer,
+    final toolbar = <String, VoidCallback?>{
+      for (final action in controls.entries) ...{
+        if (game is TubeSort &&
+            action.key == 'Reset' &&
+            !controls.containsKey('+1 Tube'))
+          'Added': null,
+        if (!undoInStatusRow || action.key != 'Undo') action.key: action.value,
+      },
+    };
+    final hintLine =
+        game is LampCircuit || game is PipeGarden || game is JumpGarden;
+    final status = GameHeaderLine(
+      paddingHeight: 12,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 6,
+        children: [
+          for (final item in game.status.split('·'))
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.primaryContainer,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                child: Text(
+                  item.trim(),
+                  textAlign: TextAlign.center,
+                  style: textTheme.labelLarge?.copyWith(
+                    color: colors.onPrimaryContainer,
+                  ),
                 ),
               ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
 
     return LayoutBuilder(
@@ -437,13 +457,13 @@ class _ArcadeState extends State<ArcadeScreen>
           ConstrainedBox(
             constraints: BoxConstraints(maxHeight: constraints.maxHeight * .52),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
+              padding: EdgeInsets.fromLTRB(12, 10, 12, hintLine ? 0 : 16),
               child: Column(
                 children: [
                   if (undoInStatusRow)
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         Flexible(child: status),
                         const SizedBox(width: 6),
@@ -459,31 +479,28 @@ class _ArcadeState extends State<ArcadeScreen>
                   if (toolbar.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
-                      child: Wrap(
-                        alignment: WrapAlignment.center,
-                        spacing: 6,
-                        children: [
-                          for (final MapEntry(key: label, value: run)
-                              in toolbar)
-                            if (label.startsWith('Undo') || label == 'Hint')
-                              FilledButton.tonalIcon(
-                                onPressed: run,
-                                icon: Icon(
-                                  label.startsWith('Undo')
-                                      ? Icons.undo
-                                      : Icons.lightbulb_outline,
-                                ),
-                                label: Text(label),
-                              )
-                            else
-                              OutlinedButton(
-                                onPressed: run,
-                                child: Text(label),
-                              ),
-                        ],
-                      ),
+                      child: ArcadeControls(actions: toolbar),
                     ),
-                  if (detail.isNotEmpty)
+                  if (hintLine)
+                    // Use the existing gap for a hint instead of inserting a
+                    // new row after the player has already studied the board.
+                    SizedBox(
+                      height: 48,
+                      child: LayoutBuilder(
+                        builder: (_, bounds) => FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: SizedBox(
+                            width: bounds.maxWidth,
+                            child: Text(
+                              detail,
+                              style: textTheme.labelLarge,
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                  else if (detail.isNotEmpty)
                     Container(
                       margin: const EdgeInsets.only(top: 6),
                       padding: const EdgeInsets.symmetric(
@@ -498,23 +515,7 @@ class _ArcadeState extends State<ArcadeScreen>
                         style: textTheme.bodyMedium?.copyWith(
                           color: colors.onSurfaceVariant,
                         ),
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            if (game is Bricks && detail != Bricks.powerUpGuide)
-                              const Visibility(
-                                visible: false,
-                                maintainState: true,
-                                maintainAnimation: true,
-                                maintainSize: true,
-                                child: Text(
-                                  Bricks.powerUpGuide,
-                                  textAlign: TextAlign.center,
-                                ),
-                              ),
-                            Text(detail, textAlign: TextAlign.center),
-                          ],
-                        ),
+                        child: _detailLine(game, detail),
                       ),
                     ),
                 ],
@@ -524,7 +525,9 @@ class _ArcadeState extends State<ArcadeScreen>
           Expanded(
             child: Padding(
               padding: EdgeInsets.fromLTRB(
-                8, game is Bricks ? 8 : 32, 8,
+                8,
+                hintLine ? 0 : game is Bricks ? 8 : 32,
+                8,
                 0,
               ),
               child: Stack(
@@ -571,6 +574,50 @@ class _ArcadeState extends State<ArcadeScreen>
         ],
       ),
     );
+  }
+
+  Widget _detailLine(Session game, String detail) {
+    final text = Text(detail, textAlign: TextAlign.center);
+    if (game is Bricks) {
+      return Stack(
+        alignment: Alignment.center,
+        children: [
+          if (detail != Bricks.powerUpGuide)
+            const Visibility.maintain(
+              visible: false,
+              child: Text(Bricks.powerUpGuide, textAlign: TextAlign.center),
+            ),
+          text,
+        ],
+      );
+    }
+    if (game is WordSearch) {
+      // Reserve each check mark from the start so finding a word can never
+      // send the last word onto a new line.
+      return Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 10,
+        runSpacing: 2,
+        children: [
+          for (final word in game.words)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox.square(
+                  dimension: 16,
+                  child: game.found.containsKey(word)
+                      ? const Icon(Icons.check, size: 16, semanticLabel: 'Found')
+                      : null,
+                ),
+                Text(word),
+              ],
+            ),
+        ],
+      );
+    }
+    // Match history and the courier guide are fixed for the current board.
+    if (game is Four || game.id == 'shadow_courier') return text;
+    return GameHeaderLine(child: text);
   }
 
   Widget resultPanel(Session game, List<(String, VoidCallback)> actions) {

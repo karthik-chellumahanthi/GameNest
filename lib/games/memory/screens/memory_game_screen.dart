@@ -192,6 +192,8 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
           children: [
             Text(
               name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
             ),
             const SizedBox(height: 8),
@@ -217,6 +219,8 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
           padding: const EdgeInsets.symmetric(vertical: 8.0),
           child: Text(
             controller.getTurnIndicator(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.bodyLarge?.copyWith(
               fontWeight: FontWeight.bold,
               color: Colors.deepPurple,

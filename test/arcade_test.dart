@@ -1085,6 +1085,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 20));
       expect(find.byTooltip('Pause'), findsOneWidget);
       final board = find.byKey(ValueKey('board_${spec.id}'));
+      final startingBounds = tester.getRect(board);
       if (const {'color_connect', 'word_search', 'sliding', 'nonogram'}.contains(spec.id)) {
         expect(find.text('Hint'), findsNothing);
       }
@@ -1127,6 +1128,11 @@ void main() {
         await tester.tap(board);
         await tester.pump();
       }
+      expect(
+        tester.getRect(board),
+        startingBounds,
+        reason: '${spec.title} must not move its board after the first input',
+      );
       if (find.byTooltip('Pause').evaluate().isEmpty) {
         await tester.tap(find.text('Play again'));
         await tester.pump();

@@ -199,7 +199,9 @@ class Four extends Session {
   String get roundResult => finished ? result : round;
   @override
   String get detail {
-    final recent = prefs.getStringList(_matchHistoryKey) ?? [];
+    final recent = finished
+        ? _historyBeforeResult
+        : prefs.getStringList(_matchHistoryKey) ?? [];
     return recent.isEmpty
         ? ''
         : 'Recent matches: ${recent.take(3).join(' · ')}';

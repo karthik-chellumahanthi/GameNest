@@ -19,6 +19,7 @@ class DialogHelper {
     final confirmed = await showGameplayDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(title),
         content: Text(message),
         actions: [
@@ -63,6 +64,11 @@ class DialogHelper {
             builder: (_, revision, child) {
               final adsAllowed = AdService.instance.isRemoteAdsEnabled;
               return AlertDialog(
+                scrollable: true,
+                insetPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
                 title: Text(unavailable ? 'No ad available' : title),
                 content: Text(
                   unavailable
@@ -138,6 +144,7 @@ class DialogHelper {
             context: context,
             preserveBanner: preserveBanner,
             builder: (dialog) => AlertDialog(
+              scrollable: true,
               title: const Text('Internet connection needed'),
               content: Text(
                 failure?.message ??
@@ -159,6 +166,7 @@ class DialogHelper {
             context: context,
             preserveBanner: preserveBanner,
             builder: (dialog) => AlertDialog(
+              scrollable: true,
               title: const Text('Could not spend coins'),
               content: Text(failure?.message ?? 'Please try again when ready.'),
               actions: [
@@ -239,6 +247,7 @@ class DialogHelper {
       barrierDismissible: false,
       builder: (BuildContext context) {
         return AlertDialog(
+          scrollable: true,
           title: const Text('Exit Game?'),
           content: Text(message),
           actions: [
@@ -284,11 +293,13 @@ class ContinueRewardButtons extends StatelessWidget {
   const ContinueRewardButtons({
     super.key,
     required this.onReward,
+    this.inline = false,
     this.adStyle,
     this.gameId = 'unknown',
     this.reason = 'continue_round',
   });
   final VoidCallback onReward;
+  final bool inline;
   final ButtonStyle? adStyle;
   final String gameId;
   final String reason;
@@ -308,25 +319,63 @@ class ContinueRewardButtons extends StatelessWidget {
 
     return ValueListenableBuilder<int>(
       valueListenable: AdService.instance.passRevision,
-      builder: (context, _, child) => Wrap(
-        alignment: WrapAlignment.center,
-        spacing: 8,
-        runSpacing: 6,
-        children: [
-          if (AdService.instance.isRemoteAdsEnabled)
-            FilledButton.tonalIcon(
-              style: adStyle,
-              onPressed: () => choose('ad'),
-              icon: const Icon(Icons.ondemand_video),
-              label: const Text('Watch ad to continue'),
+      builder: (context, _, child) {
+        if (inline) {
+          const style = ButtonStyle(
+            padding: WidgetStatePropertyAll(
+              EdgeInsets.symmetric(horizontal: 8),
             ),
-          OutlinedButton(
-            style: _coinButtonStyle,
-            onPressed: () => choose('coins'),
-            child: const RewardCoinLabel(),
-          ),
-        ],
-      ),
+          );
+          return Row(
+            spacing: 8,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (AdService.instance.isRemoteAdsEnabled)
+                Flexible(
+                  flex: 2,
+                  child: FilledButton.tonal(
+                    style: style,
+                    onPressed: () => choose('ad'),
+                    child: const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('Watch ad to continue'),
+                    ),
+                  ),
+                ),
+              Flexible(
+                flex: 3,
+                child: OutlinedButton(
+                  style: style,
+                  onPressed: () => choose('coins'),
+                  child: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: RewardCoinLabel(),
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
+        return Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            if (AdService.instance.isRemoteAdsEnabled)
+              FilledButton.tonalIcon(
+                style: adStyle,
+                onPressed: () => choose('ad'),
+                icon: const Icon(Icons.ondemand_video),
+                label: const Text('Watch ad to continue'),
+              ),
+            OutlinedButton(
+              style: _coinButtonStyle,
+              onPressed: () => choose('coins'),
+              child: const RewardCoinLabel(),
+            ),
+          ],
+        );
+      },
     );
   }
 }

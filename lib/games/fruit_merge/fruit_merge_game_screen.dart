@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/utils/dialog_helper.dart';
 import '../../models/game_model.dart';
 import '../../core/widgets/game_lifecycle.dart';
+import '../../core/widgets/game_header_line.dart';
 import 'orchard.dart';
 import 'orchard_board.dart';
 
@@ -261,28 +262,31 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
                       children: [
                         Padding(
                           padding: const EdgeInsets.all(10),
-                          child: Wrap(
-                            alignment: WrapAlignment.center,
-                            spacing: 16,
-                            children: [
-                              Text('Score  ${model!.score}'),
-                              Text('Best  $best'),
-                              Semantics(
-                                label: 'Next fruit: ${names[model.next]}',
-                                excludeSemantics: true,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Text('Next'),
-                                    const SizedBox(width: 6),
-                                    CustomPaint(
-                                      size: const Size.square(24),
-                                      painter: _NextFruitPreview(model.next),
-                                    ),
-                                  ],
+                          child: GameHeaderLine(
+                            minimumHeight: 24,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              spacing: 16,
+                              children: [
+                                Text('Score  ${model!.score}'),
+                                Text('Best  $best'),
+                                Semantics(
+                                  label: 'Next fruit: ${names[model.next]}',
+                                  excludeSemantics: true,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Text('Next'),
+                                      const SizedBox(width: 6),
+                                      CustomPaint(
+                                        size: const Size.square(24),
+                                        painter: _NextFruitPreview(model.next),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                         Expanded(

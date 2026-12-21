@@ -240,6 +240,8 @@ class GameStatusDisplay extends StatelessWidget {
 
         return Text(
           statusText,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.bold,
