@@ -3,14 +3,37 @@ import 'package:flutter/material.dart';
 import 'package:game_nest/core/utils/dialog_helper.dart';
 import '../../../screens/game_help_screen.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../controllers/sudoku_controller.dart';
 import '../widgets/sudoku_widgets.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/game_lifecycle.dart';
 
 /// Sudoku main screen - shows difficulty selection or game based on state
-class SudokuDifficultyScreen extends StatelessWidget {
+class SudokuDifficultyScreen extends StatefulWidget {
   const SudokuDifficultyScreen({super.key});
+
+  @override
+  State<SudokuDifficultyScreen> createState() => _SudokuDifficultyState();
+}
+
+class _SudokuDifficultyState extends State<SudokuDifficultyScreen> {
+  SharedPreferences? _prefs;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (mounted) setState(() => _prefs = prefs);
+    });
+  }
+
+  String _description(String difficulty, String fallback) {
+    final prefs = _prefs;
+    if (prefs == null) return fallback;
+    final saved = SudokuController.savedRoundLevel(prefs, difficulty);
+    return saved == null ? fallback : 'Resume level $saved';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -38,21 +61,21 @@ class SudokuDifficultyScreen extends StatelessWidget {
                     const SizedBox(height: 50),
                     _DifficultyButton(
                       label: 'Easy',
-                      description: '35 empty cells\nEasier puzzles',
+                      description: _description('Easy', '35 empty cells\nEasier puzzles'),
                       onPressed: () => _startGame(context, 'Easy'),
                       color: Colors.green,
                     ),
                     const SizedBox(height: 20),
                     _DifficultyButton(
                       label: 'Medium',
-                      description: '45 empty cells\nBalanced puzzles',
+                      description: _description('Medium', '45 empty cells\nBalanced puzzles'),
                       onPressed: () => _startGame(context, 'Medium'),
                       color: Colors.orange,
                     ),
                     const SizedBox(height: 20),
                     _DifficultyButton(
                       label: 'Hard',
-                      description: '55 empty cells\nChallenging puzzles',
+                      description: _description('Hard', '55 empty cells\nChallenging puzzles'),
                       onPressed: () => _startGame(context, 'Hard'),
                       color: Colors.red,
                     ),
@@ -71,10 +94,9 @@ class SudokuDifficultyScreen extends StatelessWidget {
 
   void _startGame(BuildContext context, String difficulty) async {
     final controller = context.read<SudokuController>();
-    // Load saved level for this difficulty
-    final savedLevel = await controller.loadSavedLevel(difficulty);
+    final prefs = _prefs ?? await SharedPreferences.getInstance();
     if (!context.mounted || controller.started) return;
-    controller.initGame(difficulty: difficulty, startLevel: savedLevel);
+    controller.startOrResume(prefs, difficulty);
   }
 }
 
@@ -142,6 +164,9 @@ class _SudokuGameState extends State<SudokuGameScreenGame> {
     final controller = context.read<SudokuController>();
     return GameLifecycle(
       gameId: 'sudoku',
+      exitMessage: controller.gameOver
+          ? 'Leave this finished puzzle?'
+          : 'Your puzzle is saved on this device. Choose ${controller.getDifficulty()} to resume level ${controller.getCurrentLevel()}.',
       onPause: controller.pause,
       onResume: controller.resume,
       child: Scaffold(

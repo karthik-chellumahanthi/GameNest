@@ -15,9 +15,11 @@ class DialogHelper {
     String title = 'Restart game?',
     String message = 'Start the current round over?',
     String confirmLabel = 'Restart',
+    bool preserveBanner = true,
   }) async {
     final confirmed = await showGameplayDialog<bool>(
       context: context,
+      preserveBanner: preserveBanner,
       builder: (context) => AlertDialog(
         scrollable: true,
         title: Text(title),

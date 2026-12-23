@@ -27,7 +27,32 @@ const snakeSpec = GameSpec(
   Snake.new,
 );
 
-class Snake extends Session {
+class Snake extends Session with SavedRound {
+  @override
+  bool get savesProgress => mode == 'Endless';
+
+  @override
+  RoundData snapshot() => {
+    'body': body, 'food': food, 'gold': gold, 'direction': [dx, dy, nx, ny],
+    'score': score, 'eaten': eaten, 'continued': _usedAdContinue, 'elapsed': elapsed,
+  };
+
+  @override
+  void restoreSnapshot(RoundData data) {
+    body..clear()..addAll(savedInts(data['body'], max: rows * columns - 1));
+    food = savedInt(data['food'], max: rows * columns - 1);
+    gold = data['gold'] as bool;
+    final d = savedInts(data['direction'], length: 4, min: -1, max: 1);
+    dx = d[0]; dy = d[1]; nx = d[2]; ny = d[3];
+    requireSave(dx.abs() + dy.abs() == 1 && nx.abs() + ny.abs() == 1 &&
+        body.length >= 3 && body.toSet().length == body.length && !body.contains(food));
+    score = savedInt(data['score']);
+    eaten = savedInt(data['eaten']);
+    _usedAdContinue = data['continued'] as bool;
+    elapsed = (data['elapsed'] as num).toDouble();
+    requireSave(elapsed.isFinite);
+  }
+
   static const gameOverResult = 'Game over';
   static const _startingBody = [136, 135, 134];
   static const _hardRocks = [34, 35, 36, 97, 113, 129, 203, 204];

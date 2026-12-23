@@ -21,7 +21,43 @@ class _PourMove {
   final int count;
 }
 
-class TubeSort extends Session {
+class TubeSort extends Session with SavedRound {
+  @override
+  RoundData snapshot() => {
+    'initial': _initialTubes, 'tubes': _tubes, 'extra': _extraTubeAdded,
+    'undoUsed': _undoUsed, 'history': [for (final m in _history) [m.from, m.to, m.count]],
+  };
+
+  @override
+  void restoreSnapshot(RoundData data) {
+    _extraTubeAdded = data['extra'] as bool;
+    _undoUsed = data['undoUsed'] as bool;
+    List<List<int>> tubes(String key, int count) {
+      final result = [for (final tube in data[key] as List)
+          savedInts(tube, max: _colorCount - 1)];
+      requireSave(result.length == count && result.every((t) => t.length <= _capacity));
+      for (int i = 0; i < _colorCount; i++) {
+        requireSave(result.expand((t) => t).where((c) => c == i).length == _capacity);
+      }
+      return result;
+    }
+    _initialTubes = tubes('initial', _colorCount + 2);
+    _tubes = tubes('tubes', _initialTubes.length + (_extraTubeAdded ? 1 : 0));
+    final scratch = _tubes.map(List<int>.of).toList();
+    for (final item in data['history'] as List) {
+      final v = savedInts(item, length: 3, max: _tubes.length - 1);
+      requireSave(v[0] != v[1] && v[2] > 0 && v[2] <= _capacity);
+      _history.add(_PourMove(v[0], v[1], v[2]));
+    }
+    for (final m in _history.reversed) {
+      for (int i = 0; i < m.count; i++) {
+        scratch[m.from].add(scratch[m.to].removeLast());
+      }
+      requireSave(scratch[m.from].length <= _capacity);
+    }
+    _moves = _history.length;
+  }
+
   TubeSort(super.options, super.prefs) : super(id: 'tube_sort') {
     replay();
   }

@@ -23,7 +23,27 @@ class _ReversiUndo {
   final String passMessage;
 }
 
-class Reversi extends Session with RewardedContinue {
+class Reversi extends Session with RewardedContinue, SavedRound {
+  @override
+  RoundData snapshot() => {
+    'positions': [
+      for (final s in _undo) [s.board, s.turn, s.lastMove, s.passMessage],
+      [_board, _turn, _lastMove, _passMessage],
+    ],
+  };
+
+  @override
+  void restoreSnapshot(RoundData data) {
+    for (final s in data['positions'] as List) {
+      _undo.add(_ReversiUndo(
+        savedInts(s[0], length: 64, max: 2),
+        savedInt(s[1], min: 1, max: 2),
+        s[2] == null ? null : savedInt(s[2], max: 63), s[3] as String,
+      ));
+    }
+    _restore(_undo.removeLast());
+  }
+
   Reversi(super.options, super.prefs) : super(id: 'reversi') {
     replay();
   }

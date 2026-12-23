@@ -14,6 +14,7 @@ import 'game_controls.dart';
 import 'session.dart';
 import 'level_session.dart';
 import '../sliding/sliding.dart';
+import '../sliding/puzzle_picture.dart';
 import '../tube_sort/tube_sort.dart';
 import '../jump_garden/jump_garden.dart';
 import '../color_connect/color_connect.dart';
@@ -52,6 +53,9 @@ class _ArcadeState extends State<ArcadeScreen>
   bool _rewardPromptOpen = false;
   bool _galleryUnlocked = false;
   ui.Image? photo;
+  Uint8List? _pictureBytes;
+  bool _starting = false;
+  double _sinceSave = 0;
   Offset? origin;
   int? pointer;
   final transform = TransformationController();
@@ -60,7 +64,13 @@ class _ArcadeState extends State<ArcadeScreen>
     super.initState();
     ticker = createTicker(frame);
     load().then((p) {
-      if (mounted) setState(() => prefs = p);
+      if (mounted) {
+        setState(() {
+          prefs = p;
+          final previousSetup = SavedRound.lastSetup(p, widget.spec);
+          if (previousSetup != null) setup.addAll(previousSetup);
+        });
+      }
     });
   }
 
@@ -114,8 +124,18 @@ class _ArcadeState extends State<ArcadeScreen>
     }
     final before = (session.status, session.detail, session.result);
     final animate = session.continuous;
-    session.tick((time - last).inMicroseconds / 1e6);
+    final elapsed = (time - last).inMicroseconds / 1e6;
+    session.tick(elapsed);
     syncTicker();
+    if (session is SavedRound && session.savesProgress) {
+      _sinceSave += elapsed;
+      // Include bot moves, completed cascades and timed losses without
+      // serializing the board on every animation frame.
+      if (session.finished || !session.needsTick ||
+          (animate && !session.continuous) || _sinceSave >= 2) {
+        _save();
+      }
+    }
     if (animate ||
         session.continuous ||
         before != (session.status, session.detail, session.result)) {
@@ -123,7 +143,41 @@ class _ArcadeState extends State<ArcadeScreen>
     }
   }
 
-  void start() {
+  Future<bool> _save({bool force = false}) async {
+    final g = game;
+    if (g is Bricks && force) return g.confirmCheckpoint();
+    if (g is! SavedRound || !g.savesProgress) return true;
+    _sinceSave = 0;
+    try {
+      final saved = await g.saveRound(force: force);
+      if (saved && g is Sliding && g.finished && g.pictureId != null) {
+        final id = g.pictureId!;
+        g.pictureId = null;
+        await PuzzlePicture.remove(id);
+      }
+      return saved;
+    } catch (error) {
+      debugPrint('Could not save ${g.id}: $error');
+      return false;
+    }
+  }
+
+  void _change(VoidCallback action) {
+    setState(action);
+    _save();
+  }
+
+  Future<ui.Image> _decodePicture(Uint8List bytes) async {
+    final codec = await ui.instantiateImageCodec(bytes);
+    try {
+      return (await codec.getNextFrame()).image;
+    } finally {
+      codec.dispose();
+    }
+  }
+
+  Future<void> start({bool fresh = false}) async {
+    if (_starting || prefs == null) return;
     if (widget.spec.custom && setup['Mode'] == 'Custom') {
       final rows = int.tryParse(setup['Rows'] ?? '9') ?? 0,
           cols = int.tryParse(setup['Columns'] ?? '9') ?? 0,
@@ -144,24 +198,91 @@ class _ArcadeState extends State<ArcadeScreen>
         return;
       }
     }
-    final g = widget.spec.start(Map.of(setup), prefs!);
-    if (g is Sliding) g.photo = photo;
+    final settings = Map.of(setup);
+    final saved = SavedRound.read(prefs!, widget.spec.id, settings);
+    final resume = saved != null && !fresh;
+    final g = widget.spec.start(settings, prefs!);
+    int? replacedPicture;
+    if (g is SavedRound && g.savesProgress) {
+      _starting = true;
+      try {
+        if (fresh && saved != null) {
+          final confirmed = await DialogHelper.showRestartConfirmation(
+            context,
+            preserveBanner: false,
+            title: 'Start a new game?',
+            message: 'This will replace your saved game for these settings.',
+            confirmLabel: 'New game',
+          );
+          if (!confirmed || !mounted) return;
+          if (g is Sliding && saved['state']['pictureId'] is int) {
+            replacedPicture = saved['state']['pictureId'] as int;
+          }
+        }
+        if (resume) {
+          try {
+            g.restoreRound(saved);
+          } catch (_) {
+            prefs!.remove(g.saveKey);
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('This save could not be restored. Please start a new game.'),
+            ));
+            return;
+          }
+        }
+        if (g is Sliding && settings['Tiles'] == 'Picture') {
+          if (resume) {
+            final id = g.pictureId;
+            final bytes = id == null ? null : await PuzzlePicture.load(id);
+            final image = bytes == null ? null : await _decodePicture(bytes);
+            if (!mounted) {
+              image?.dispose();
+              return;
+            }
+            photo?.dispose();
+            photo = image;
+            _pictureBytes = bytes;
+          } else if (_pictureBytes != null) {
+            g.pictureId = await PuzzlePicture.store(_pictureBytes!);
+            if (!mounted) {
+              await PuzzlePicture.remove(g.pictureId!);
+              return;
+            }
+          }
+          g.photo = photo;
+        }
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Could not open the puzzle picture. Try again or start a new game.'),
+          ));
+        }
+        return;
+      } finally {
+        _starting = false;
+        if (mounted) setState(() {});
+      }
+    }
     setState(() {
       game = g;
       viewingBoard = false;
       activeControls = const [];
-      paused = false;
+      paused = gameplayBlocked || (resume && g is Snake);
       previous = null;
       pointer = null;
       transform.value = Matrix4.identity();
     });
     syncTicker();
+    if (await _save() && replacedPicture != null) {
+      await PuzzlePicture.remove(replacedPicture);
+    }
   }
 
   @override
   void pauseForInterruption() {
     if (game != null && !game!.finished && !paused) {
       game!.cancel();
+      _save();
       setState(() {
         paused = true;
         pointer = null;
@@ -177,13 +298,25 @@ class _ArcadeState extends State<ArcadeScreen>
     if (game != null && !game!.finished) {
       leaving = true;
       setState(() => paused = true);
-      final ok = await (game is NumberMerge
-          ? DialogHelper.showExitConfirmation(
-              context,
-              message:
-                  'Your game is saved. You can continue where you left off.',
-            )
-          : DialogHelper.showExitConfirmation(context));
+      game!.cancel();
+      syncTicker();
+      final saved = await _save(force: true);
+      if (!mounted) return;
+      final message = switch (game) {
+        NumberMerge() => 'Your game is saved. You can continue where you left off.',
+        SavedRound g when g.savesProgress && SavedRound.daily(g.options) =>
+          saved ? 'Your daily puzzle is saved on this device. Resume it before midnight today.'
+              : 'This daily puzzle cannot be saved. Leave it anyway?',
+        SavedRound g when g.savesProgress =>
+          saved ? 'Your game is saved on this device. Choose Resume with the same settings to continue.'
+              : 'Could not save your latest progress. Leave anyway?',
+        LevelSession() => 'Unlocked levels are saved. Your current board won’t be saved.',
+        Bricks g => saved
+            ? 'Your next game starts at level ${g.level} with a fresh board, one heart and zero points. Your best score is kept.'
+            : 'Could not save your latest level. Leave anyway?',
+        _ => 'This round won’t be saved. Exit the game?',
+      };
+      final ok = await DialogHelper.showExitConfirmation(context, message: message);
       leaving = false;
       if (!mounted || !ok) return;
     }
@@ -192,6 +325,7 @@ class _ArcadeState extends State<ArcadeScreen>
 
   @override
   void dispose() {
+    if (!leaving && game?.finished == false) _save();
     ticker.dispose();
     brickRepaint.dispose();
     transform.dispose();
@@ -211,7 +345,7 @@ class _ArcadeState extends State<ArcadeScreen>
           gameId: widget.spec.id,
           reason: 'gallery_picture',
           title: 'Choose a gallery picture',
-          message: 'Watch an ad to choose a picture from your gallery.',
+          message: 'Choose a picture for a new puzzle. A private copy stays on this device until the puzzle is finished or replaced.',
         );
         if (!_galleryUnlocked || !mounted) return;
       }
@@ -222,9 +356,8 @@ class _ArcadeState extends State<ArcadeScreen>
         maxHeight: 1200,
       );
       if (f == null) return;
-      final codec = await ui.instantiateImageCodec(await f.readAsBytes());
-      final img = (await codec.getNextFrame()).image;
-      codec.dispose();
+      final bytes = await f.readAsBytes();
+      final img = await _decodePicture(bytes);
       if (!mounted) {
         img.dispose();
         return;
@@ -233,6 +366,7 @@ class _ArcadeState extends State<ArcadeScreen>
         _galleryUnlocked = false;
         photo?.dispose();
         photo = img;
+        _pictureBytes = bytes;
         setup['Tiles'] = 'Picture';
       });
     } catch (_) {
@@ -247,6 +381,9 @@ class _ArcadeState extends State<ArcadeScreen>
   }
 
   Widget menu() {
+    final hasSave = prefs != null && SavedRound.read(prefs!, widget.spec.id, setup) != null;
+    final newPicture = hasSave && setup['Tiles'] == 'Picture' && _pictureBytes != null;
+    final busy = prefs == null || _starting || _rewardPromptOpen;
     return ListView(
       padding: const EdgeInsets.all(22),
       children: [
@@ -274,6 +411,8 @@ class _ArcadeState extends State<ArcadeScreen>
         ),
         if (widget.spec == bubbleBlastSpec && prefs != null && setup['Mode'] != 'Endless')
           Text('Highest unlocked: Level ${1 + LevelSession.highestUnlocked(prefs!, 'bubble_blast', BubbleBlast.openings.length)}'),
+        if (widget.spec == brickSpec && prefs != null)
+          Text('Starting level: ${Bricks.startingLevel(prefs!)}'),
         for (final e in widget.spec.settings.entries) ...[
           const SizedBox(height: 12),
           Text(e.key),
@@ -307,11 +446,11 @@ class _ArcadeState extends State<ArcadeScreen>
               initialValue: setup[k] ?? (k == 'Mines' ? '10' : '9'),
               keyboardType: TextInputType.number,
               decoration: InputDecoration(labelText: k),
-              onChanged: (v) => setup[k] = v,
+              onChanged: (v) => setState(() => setup[k] = v),
             ),
         if (widget.spec.picture && setup['Tiles'] == 'Picture')
           FilledButton.tonalIcon(
-            onPressed: _rewardPromptOpen ? null : pick,
+            onPressed: busy ? null : pick,
             icon: const Icon(Icons.photo),
             label: Text(
               photo == null
@@ -321,9 +460,14 @@ class _ArcadeState extends State<ArcadeScreen>
           ),
         const SizedBox(height: 18),
         FilledButton(
-          onPressed: prefs == null || _rewardPromptOpen ? null : start,
-          child: const Text('Play'),
+          onPressed: busy ? null : () => start(fresh: newPicture),
+          child: Text(newPicture ? 'Play with this picture' : hasSave ? 'Resume' : 'Play'),
         ),
+        if (hasSave)
+          TextButton(
+            onPressed: busy ? null : () => start(fresh: !newPicture),
+            child: Text(newPicture ? 'Resume saved puzzle' : 'New game'),
+          ),
       ],
     );
   }
@@ -343,7 +487,7 @@ class _ArcadeState extends State<ArcadeScreen>
                 ? null
                 : (e) {
                     if (!paused && !g.finished) {
-                      setState(() => g.hold(norm(e.localPosition)));
+                      _change(() => g.hold(norm(e.localPosition)));
                       origin = null;
                     }
                   },
@@ -406,7 +550,7 @@ class _ArcadeState extends State<ArcadeScreen>
             'Hint' when !game.canOfferHint => null,
             TubeSort.rewardedUndoLabel || 'Hint' || '+1 Tube' || 'Restart' || 'Reset' || 'Clear' || 'New deal' =>
               () => _confirmAction(game, label, run),
-            _ => () => setState(run),
+            _ => () => _change(run),
           },
     };
     final colors = Theme.of(context).colorScheme;
@@ -655,7 +799,7 @@ class _ArcadeState extends State<ArcadeScreen>
       if (game is! BubbleBlast || !canAdvance || !game.levelComplete) {
         choices.add((
           'Play again',
-          () => setState(() => game.select(game.level)),
+          () => _change(() => game.select(game.level)),
         ));
       }
       if (canAdvance && !game.levelComplete && game is! BubbleBlast) {
@@ -689,7 +833,7 @@ class _ArcadeState extends State<ArcadeScreen>
           replayLabel,
           () {
             game.replay();
-            start();
+            start(fresh: true);
           },
         ));
       }
@@ -731,7 +875,7 @@ class _ArcadeState extends State<ArcadeScreen>
                   ContinueRewardButtons(
                     gameId: widget.spec.id,
                     reason: 'continue_round',
-                    onReward: () => setState(() {
+                    onReward: () => _change(() {
                       pointer = null;
                       origin = null;
                       previous = null;
@@ -800,6 +944,7 @@ class _ArcadeState extends State<ArcadeScreen>
                 brickRepaint.value++;
               } else {
                 setState(() => session.down(origin!));
+                if (session.finished) _save();
               }
             },
       onPointerMove: !active
@@ -811,6 +956,7 @@ class _ArcadeState extends State<ArcadeScreen>
                   brickRepaint.value++;
                 } else {
                   setState(() => session.drag(norm(e.localPosition)));
+                  if (session.finished) _save();
                 }
               }
             },
@@ -820,6 +966,7 @@ class _ArcadeState extends State<ArcadeScreen>
               pointer = null;
               origin = null;
               session.cancel();
+              _save();
             },
       onPointerUp: !active
           ? null
@@ -828,7 +975,7 @@ class _ArcadeState extends State<ArcadeScreen>
               pointer = null;
               final p = norm(e.localPosition);
               if (origin != null) {
-                setState(() => session.up(p, p - origin!));
+                _change(() => session.up(p, p - origin!));
               }
               origin = null;
             },
@@ -893,8 +1040,10 @@ class _ArcadeState extends State<ArcadeScreen>
             },
             message: switch (label) {
               'Clear' => 'Erase all marks on this board?',
-              'New deal' => 'Leave this deal and shuffle a new one?',
-              'Reset' => 'Return all tubes to their starting positions?',
+              'New deal' => 'Replace your saved deal and shuffle a new one?',
+              'Reset' => 'Reset this puzzle and restore your free undo? This replaces your saved moves and removes any extra tube.',
+              _ when session is SavedRound && session.savesProgress =>
+                'Start over and replace this saved game?',
               _ => 'Start the current round over?',
             },
             confirmLabel: label,
@@ -905,7 +1054,7 @@ class _ArcadeState extends State<ArcadeScreen>
     // An earned reward belongs to this attempt even if Android paused it
     // while waiting for payment. Leave the timer stopped until Resume.
     if (accepted && game == session && (rewarded || !paused) && !session.finished) {
-      setState(run);
+      _change(run);
     }
     syncTicker();
   }
@@ -937,7 +1086,7 @@ class _ArcadeState extends State<ArcadeScreen>
               IconButton(
                 tooltip: paused ? 'Resume' : 'Pause',
                 icon: Icon(paused ? Icons.play_arrow : Icons.pause),
-                onPressed: () => setState(() {
+                onPressed: () => _change(() {
                   paused = !paused;
                   pointer = null;
                   g.cancel();

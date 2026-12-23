@@ -5,6 +5,10 @@
 // diagonal teams as specified).
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../../core/utils/dialog_helper.dart';
+import 'ludo_controller.dart';
+import 'ludo_save.dart';
 import '../../screens/game_help_screen.dart';
 import 'ludo_models.dart';
 import 'ludo_board.dart' show kPlayerColors;
@@ -20,6 +24,16 @@ class PlayerSetupScreen extends StatefulWidget {
 class _PlayerSetupScreenState extends State<PlayerSetupScreen> {
   int playerCount = 4;
   bool teamMode = false;
+  LudoSave? _save;
+  bool _opening = false;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (mounted) setState(() => _save = LudoSave(prefs));
+    });
+  }
 
   // Fixed slot order/colors: A=Red, B=Green, C=Yellow, D=Blue.
   static const List<String> slotIds = ['A', 'B', 'C', 'D'];
@@ -55,6 +69,15 @@ class _PlayerSetupScreenState extends State<PlayerSetupScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (_save?.hasMatch == true)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 20),
+                child: FilledButton.icon(
+                  onPressed: () => _startGame(resume: true),
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  label: const Text('Resume match'),
+                ),
+              ),
             _SectionTitle('Number of Players'),
             const SizedBox(height: 8),
             SegmentedButton<int>(
@@ -96,7 +119,7 @@ class _PlayerSetupScreenState extends State<PlayerSetupScreen> {
             if (teamMode) _buildTeamPreview(),
             const SizedBox(height: 32),
             FilledButton.icon(
-              onPressed: _startGame,
+              onPressed: _save == null ? null : () => _startGame(),
               icon: const Icon(Icons.play_arrow),
               label: const Text('Start Game'),
               style: FilledButton.styleFrom(
@@ -177,34 +200,39 @@ class _PlayerSetupScreenState extends State<PlayerSetupScreen> {
     );
   }
 
-  void _startGame() {
-    final activeColors = _activeColors;
-    final players = List.generate(playerCount, (i) {
-      String? teamId;
-      if (teamMode) {
-        teamId = (i == 0 || i == 2) ? 'team_a' : 'team_b';
+  Future<void> _startGame({bool resume = false}) async {
+    final save = _save;
+    if (_opening || save == null) return;
+    _opening = true;
+    try {
+      if (!resume && save.hasMatch) {
+        final confirmed = await DialogHelper.showRestartConfirmation(
+          context,
+          title: 'Start a new match?',
+          message: 'This will replace your saved Ludo match.',
+          confirmLabel: 'Start Game',
+          preserveBanner: false,
+        );
+        if (!mounted || !confirmed) return;
       }
-      return LudoPlayer(
-        id: slotIds[i],
-        color: activeColors[i],
-        type: teamMode ? PlayerType.human : slotTypes[i],
-        teamId: teamId,
-      );
-    });
-
-    final teams = teamMode
-        ? [
-            Team(id: 'team_a', name: 'Team A', playerIds: const ['A', 'C']),
-            Team(id: 'team_b', name: 'Team B', playerIds: const ['B', 'D']),
-          ]
-        : <Team>[];
-
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) =>
-            LudoGameScreen(players: players, teamMode: teamMode, teams: teams),
-      ),
-    );
+      final match = resume ? save.read() :
+          LudoController.match(slotTypes.take(playerCount).toList(), teamMode: teamMode);
+      if (match == null) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('This match could not be restored. Start a new game.'),
+        ));
+        return;
+      }
+      await Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => LudoGameScreen(
+          players: match.players, teamMode: match.teamMode, teams: match.teams,
+          match: match, save: save,
+        ),
+      ));
+    } finally {
+      _opening = false;
+      if (mounted) setState(() {});
+    }
   }
 }
 

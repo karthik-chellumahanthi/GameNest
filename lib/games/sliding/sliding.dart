@@ -16,7 +16,28 @@ const slidingSpec = GameSpec(
   picture: true,
 );
 
-class Sliding extends Session {
+class Sliding extends Session with SavedRound {
+  @override
+  RoundData snapshot() => {
+    'tiles': tiles, 'undo': undo, 'trail': trail, 'time': time,
+    if (pictureId != null) 'pictureId': pictureId,
+  };
+
+  @override
+  void restoreSnapshot(RoundData data) {
+    final size = columns * rows;
+    tiles = savedInts(data['tiles'], length: size, max: size - 1);
+    requireSave(tiles.toSet().length == size && !solved);
+    undo.addAll(savedInts(data['undo'], max: size - 1));
+    trail..clear()..addAll(savedInts(data['trail'], max: size - 1));
+    moves = undo.length;
+    time = savedTime(data['time']);
+    if (data['pictureId'] != null) {
+      requireSave(options['Tiles'] == 'Picture');
+      pictureId = savedInt(data['pictureId']);
+    }
+  }
+
   Sliding(super.options, super.prefs) : super(id: 'sliding') {
     tiles = List.generate(
       columns * columns,
@@ -32,6 +53,7 @@ class Sliding extends Session {
   @override
   int get columns => 3 + ['Easy', 'Medium', 'Hard', 'Expert'].indexOf(mode);
   ui.Image? photo;
+  int? pictureId;
   late List<int> tiles;
   final trail = <int>[], undo = <int>[];
   bool preview = false;

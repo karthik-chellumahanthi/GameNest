@@ -41,7 +41,26 @@ class _ScorePopup {
   double life = 0.85;
 }
 
-class BlockBlast extends Session with RewardedContinue {
+class BlockBlast extends Session with RewardedContinue, SavedRound {
+  @override
+  RoundData snapshot() => {
+    'board': _board,
+    'tray': [for (final shape in _tray) shape == null ? -1 : _shapes.indexOf(shape)],
+    'score': _score, 'lines': _linesCleared, 'combo': _comboStreak, 'time': _timeLeft,
+  };
+
+  @override
+  void restoreSnapshot(RoundData data) {
+    _board.setAll(0, savedInts(data['board'], length: 64, max: _gemColors.length - 1));
+    final shapes = savedInts(data['tray'], length: 3, min: -1, max: _shapes.length - 1);
+    _tray.setAll(0, shapes.map((i) => i == -1 ? null : _shapes[i]));
+    _score = savedInt(data['score']);
+    _linesCleared = savedInt(data['lines']);
+    _comboStreak = savedInt(data['combo']);
+    _timeLeft = savedTime(data['time']);
+    requireSave(_timeLeft > 0 && _anyTrayFits());
+  }
+
   BlockBlast(super.options, super.prefs) : super(id: 'block_blast') {
     _resetState();
   }

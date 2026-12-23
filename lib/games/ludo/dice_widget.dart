@@ -33,6 +33,7 @@ class DiceWidget extends StatefulWidget {
     required this.enabled,
     required this.onTap,
     this.size = 64,
+    this.initialValue = 1,
   });
 
   final DiceWidgetController controller;
@@ -40,6 +41,7 @@ class DiceWidget extends StatefulWidget {
   final bool enabled;
   final VoidCallback onTap;
   final double size;
+  final int initialValue;
 
   @override
   State<DiceWidget> createState() => _DiceWidgetState();
@@ -56,6 +58,7 @@ class _DiceWidgetState extends State<DiceWidget>
   void initState() {
     super.initState();
     widget.controller._attach(this);
+    _displayValue = widget.initialValue;
     _anim = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 520),

@@ -82,6 +82,10 @@ const gameGuides = <String, GameGuide>{
         'Use hearts and hints',
         'A wrong entry costs one of three hearts. Hint followed by an empty square reveals its answer. Finish the board to unlock the next level in that difficulty. Retry replays this puzzle. After the last heart, Watch ad to continue restores one heart once per attempt. Your entries, timer and mistakes carry over.',
       ),
+      (
+        'Resume a puzzle',
+        'Each difficulty saves one unfinished puzzle on this device. Choose that difficulty again to resume with the same entries, hearts, mistakes and time. Restart clears the current attempt.',
+      ),
     ],
     [
       BoardExample(
@@ -127,6 +131,10 @@ const gameGuides = <String, GameGuide>{
       (
         'Take a turn',
         'White moves first. Tap one of your pieces to see legal destinations, then tap a marked square. Move onto an opposing piece to capture it. Choose a friend or a computer opponent. Against the computer you can choose your side.',
+      ),
+      (
+        'Resume a match',
+        'Unfinished matches are saved on this device. Choose a match under Resume match, or select the same mode, difficulty and side. Use Restart on the board to start over.',
       ),
       (
         'Learn the pieces',
@@ -387,6 +395,10 @@ const gameGuides = <String, GameGuide>{
       (
         'Clear the level',
         'You start with one heart. Losing the last ball in play costs one heart. At game over, Watch ad to continue restores one heart once per run. Tap to serve again on the same level with your score and remaining bricks. Later layouts include moving bricks and indestructible obstacles.',
+      ),
+      (
+        'Level checkpoints',
+        'Each time you clear a level, the next level unlocks on this device. For example, clear level 4 and your next game starts at level 5. Leaving or choosing Play again resets the current board, points and power-ups. Your best score stays saved.',
       ),
     ],
   ),

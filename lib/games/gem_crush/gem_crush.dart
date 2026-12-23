@@ -34,7 +34,44 @@ class _Burst {
   double life = 0.22;
 }
 
-class GemCrush extends Session {
+class GemCrush extends Session with SavedRound {
+  @override
+  bool get savesProgress => mode == 'Endless';
+
+  @override
+  RoundData snapshot() => {
+    'grid': [for (final gem in _grid) [gem!.color, gem.kind.index, gem.dropRows]],
+    'dropping': _phase == _CrushPhase.dropping,
+    if (_phase == _CrushPhase.dropping) 'timer': _phaseTimer,
+    if (_hintPair != null) 'hintTime': _hintTimer,
+    'score': _score, 'moves': _movesUsed, 'cascade': _cascade, 'best': _bestCascade,
+    'target': _lastSwapTarget,
+  };
+
+  @override
+  void restoreSnapshot(RoundData data) {
+    final grid = data['grid'] as List;
+    requireSave(grid.length == _grid.length);
+    for (int i = 0; i < grid.length; i++) {
+      final g = grid[i] as List;
+      final color = savedInt(g[0], max: _prismColor);
+      final kind = _GemKind.values[g[1] as int];
+      requireSave((color == _prismColor) == (kind == _GemKind.prism));
+      _grid[i] = _Gem(color, kind: kind, dropRows: savedTime(g[2]));
+    }
+    _phase = data['dropping'] as bool ? _CrushPhase.dropping : _CrushPhase.idle;
+    _phaseTimer = _phase == _CrushPhase.dropping ? savedTime(data['timer']) : 0;
+    _score = savedInt(data['score']);
+    _movesUsed = savedInt(data['moves']);
+    _cascade = savedInt(data['cascade']);
+    _bestCascade = savedInt(data['best']);
+    _lastSwapTarget = data['target'] == null ? null : savedInt(data['target'], max: 63);
+    if (_phase == _CrushPhase.idle && data['hintTime'] != null) {
+      _hintTimer = savedTime(data['hintTime']);
+      if (_hintTimer > 0) _hintPair = _findFirstValidMove();
+    }
+  }
+
   GemCrush(super.options, super.prefs) : super(id: 'gem_crush') {
     _resetState();
   }

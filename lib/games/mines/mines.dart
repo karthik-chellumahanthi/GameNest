@@ -13,7 +13,27 @@ const minesSpec = GameSpec(
   custom: true,
 );
 
-class Mines extends Session {
+class Mines extends Session with SavedRound {
+  @override
+  RoundData snapshot() => {
+    'bombs': bombs.toList(), 'open': open.toList(), 'flags': flags.toList(),
+    'flagMode': flagMode, 'continued': _usedAdContinue, 'time': time,
+  };
+
+  @override
+  void restoreSnapshot(RoundData data) {
+    final size = rows * columns;
+    bombs.addAll(savedInts(data['bombs'], max: size - 1));
+    open.addAll(savedInts(data['open'], max: size - 1));
+    flags.addAll(savedInts(data['flags'], max: size - 1));
+    started = bombs.isNotEmpty;
+    requireSave((started ? bombs.length == count : open.isEmpty) &&
+        open.length < size - count && !open.any(bombs.contains) && !open.any(flags.contains));
+    flagMode = data['flagMode'] as bool;
+    _usedAdContinue = data['continued'] as bool;
+    time = savedTime(data['time']);
+  }
+
   Mines(super.options, super.prefs) : super(id: 'mines');
   static const _mineHit = 'Mine hit';
   int custom(String key, int fallback, int max) =>

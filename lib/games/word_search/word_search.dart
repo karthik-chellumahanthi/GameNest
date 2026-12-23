@@ -27,7 +27,33 @@ const wordSpec = GameSpec(
   WordSearch.new,
 );
 
-class WordSearch extends Session with RewardedContinue {
+class WordSearch extends Session with RewardedContinue, SavedRound {
+  @override
+  RoundData snapshot() => {
+    'letters': letters, 'words': words, 'placed': placed, 'found': found, 'remaining': remaining,
+  };
+
+  @override
+  void restoreSnapshot(RoundData data) {
+    final expected = words.length;
+    letters = List<String>.from(data['letters'] as List);
+    words = List<String>.from(data['words'] as List);
+    requireSave(letters.length == columns * rows && words.toSet().length == expected &&
+        words.length == expected && letters.every((s) => s.length == 1));
+    for (final (key, paths) in [('placed', placed), ('found', found)]) {
+      paths.clear();
+      for (final entry in (data[key] as RoundData).entries) {
+        final word = entry.key;
+        final path = savedInts(entry.value, length: word.length, max: letters.length - 1);
+        final text = path.map((i) => letters[i]).join();
+        requireSave(words.contains(word) && (word == text || word == text.split('').reversed.join()));
+        paths[word] = path;
+      }
+    }
+    remaining = savedTime(data['remaining']);
+    requireSave(remaining > 0 && placed.length == words.length && !solved);
+  }
+
   WordSearch(super.options, super.prefs) : super(id: 'word_search') {
     final day = DateTime.now();
     final rng = options['Clock'] == 'Daily'

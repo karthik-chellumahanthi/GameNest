@@ -100,6 +100,7 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
     final controller = _controller;
     return GameLifecycle(
       gameId: 'memory',
+      exitMessage: 'Leave Memory Game? Unfinished rounds won’t be saved.',
       onPause: controller.delay.pause,
       onResume: controller.delay.resume,
       child: Scaffold(

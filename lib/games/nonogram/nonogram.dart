@@ -24,7 +24,26 @@ class _PuzzleDef {
   final List<String> rows;
 }
 
-class Nonogram extends Session with RewardedContinue {
+class Nonogram extends Session with RewardedContinue, SavedRound {
+  @override
+  RoundData snapshot() => {
+    'solution': _solution, 'marks': _marks.map((m) => m.index).toList(),
+    'name': _puzzleName, 'cross': _crossTool, 'lives': _lives, 'time': _elapsed,
+  };
+
+  @override
+  void restoreSnapshot(RoundData data) {
+    _solution = List<bool>.from(data['solution'] as List);
+    requireSave(_solution.length == _size * _size);
+    _marks = savedInts(data['marks'], length: _solution.length, max: _CellMark.values.length - 1)
+        .map((i) => _CellMark.values[i]).toList();
+    _puzzleName = data['name'] as String;
+    _crossTool = data['cross'] as bool;
+    _lives = savedInt(data['lives'], min: 1, max: 3);
+    _elapsed = savedTime(data['time']);
+    _computeClues();
+  }
+
   Nonogram(super.options, super.prefs) : super(id: 'nonogram') {
     replay();
   }

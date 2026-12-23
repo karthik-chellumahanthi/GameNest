@@ -59,9 +59,11 @@ class GameLifecycle extends StatefulWidget {
     required this.onPause,
     required this.onResume,
     this.gameId,
+    this.exitMessage,
   });
   final Widget child;
   final String? gameId;
+  final String? exitMessage;
   final VoidCallback onPause, onResume;
 
   @override
@@ -84,7 +86,10 @@ class _GameLifecycleState extends State<GameLifecycle>
     if (confirming) return;
     confirming = true;
     pauseForInterruption();
-    final exit = await DialogHelper.showExitConfirmation(context);
+    final exit = await DialogHelper.showExitConfirmation(
+      context,
+      message: widget.exitMessage ?? 'Are you sure you want to exit? Your progress will be lost.',
+    );
     if (!mounted) return;
     if (exit) Navigator.of(context).pop();
     confirming = false;

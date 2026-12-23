@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/sudoku_models.dart';
@@ -16,6 +17,106 @@ class SudokuController extends ChangeNotifier {
   bool gameOver = false;
   bool levelComplete = false;
   bool _usedContinue = false;
+  SharedPreferences? _prefs;
+  static String _slot(String difficulty) =>
+      'sudoku_v1_${difficulty.toLowerCase()}';
+
+  static int _unlocked(SharedPreferences prefs, String difficulty) {
+    final value = prefs.get('sudoku_current_level_${difficulty.toLowerCase()}');
+    return value is int ? value.clamp(1, 100) : 1;
+  }
+
+  static int? savedRoundLevel(SharedPreferences prefs, String difficulty) {
+    final raw = prefs.get(_slot(difficulty));
+    if (raw is! String) return null;
+    try {
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      final level = data['level'] as int;
+      if (level >= 1 && level <= _unlocked(prefs, difficulty)) return level;
+    } catch (_) {
+      // An unreadable round must not affect unlocked levels.
+    }
+    return null;
+  }
+
+  void startOrResume(SharedPreferences prefs, String difficulty) {
+    if (started) return;
+    _prefs = prefs;
+    final saved = savedRoundLevel(prefs, difficulty);
+    if (saved != null) {
+      try {
+        final data =
+            jsonDecode(prefs.getString(_slot(difficulty))!)
+                as Map<String, dynamic>;
+        final level = SudokuLevelData.getLevel(difficulty, saved);
+        final cells = data['cells'] as String;
+        final remaining = data['hearts'] as int;
+        final mistakes = data['mistakes'] as int;
+        final seconds = data['seconds'] as int;
+        final continued = data['continued'] as bool;
+        final hint = data['hint'] as bool;
+        if (data['puzzle'] != level.puzzle.expand((row) => row).join() ||
+            !RegExp(r'^[0-9]{81}$').hasMatch(cells) ||
+            remaining < 1 ||
+            remaining > 3 ||
+            seconds < 0 ||
+            (continued && remaining != 1) ||
+            mistakes != (continued ? 3 : 3 - remaining)) {
+          throw const FormatException('Invalid Sudoku round');
+        }
+        final restored = _createBoardFromPuzzle(level.puzzle, level.solution);
+        for (var i = 0; i < 81; i++) {
+          restored.setCellValue(i ~/ 9, i % 9, int.parse(cells[i]));
+        }
+        if (restored.isSolved()) throw const FormatException('Finished puzzle');
+        currentLevel = level;
+        board = restored;
+        player = SudokuPlayer(
+          currentLevel: saved,
+          difficulty: difficulty,
+          totalMistakes: mistakes,
+        );
+        started = true;
+        hearts = remaining;
+        elapsedSeconds = seconds;
+        _usedContinue = continued;
+        hintMode = hint;
+        startTimer();
+        notifyListeners();
+        return;
+      } catch (_) {
+        prefs.remove(_slot(difficulty));
+      }
+    }
+    initGame(difficulty: difficulty, startLevel: _unlocked(prefs, difficulty));
+  }
+
+  void _saveRound() {
+    final prefs = _prefs;
+    if (prefs == null || !started) return;
+    final key = _slot(player.difficulty);
+    if (gameOver) {
+      prefs.remove(key);
+      return;
+    }
+    prefs.setString(
+      key,
+      jsonEncode({
+        'level': player.currentLevel,
+        'puzzle': currentLevel.puzzle.expand((row) => row).join(),
+        'cells': board.cells
+            .expand((row) => row)
+            .map((cell) => cell.userValue)
+            .join(),
+        'seconds': elapsedSeconds,
+        'hearts': hearts,
+        'mistakes': player.totalMistakes,
+        'continued': _usedContinue,
+        'hint': hintMode,
+      }),
+    );
+  }
+
   bool get canContinueAfterGameOver =>
       gameOver && !levelComplete && hearts == 0 && !_usedContinue;
 
@@ -24,6 +125,7 @@ class SudokuController extends ChangeNotifier {
     _usedContinue = true;
     hearts = 1;
     gameOver = false;
+    _saveRound();
     startTimer();
     notifyListeners();
   }
@@ -60,6 +162,7 @@ class SudokuController extends ChangeNotifier {
     gameOver = false;
     levelComplete = false;
 
+    _saveRound();
     startTimer();
     notifyListeners();
   }
@@ -86,6 +189,7 @@ class SudokuController extends ChangeNotifier {
     if (!started || gameOver || levelComplete || _paused) return;
     gameTimer = Timer.periodic(Duration(seconds: 1), (_) {
       elapsedSeconds++;
+      if (elapsedSeconds % 5 == 0) _saveRound();
       notifyListeners();
     });
   }
@@ -98,6 +202,7 @@ class SudokuController extends ChangeNotifier {
   void pause() {
     _paused = true;
     stopTimer();
+    _saveRound();
   }
 
   void resume() {
@@ -129,13 +234,14 @@ class SudokuController extends ChangeNotifier {
     }
 
     _finishIfSolved();
-
+    _saveRound();
     notifyListeners();
   }
 
   /// Clear cell
   void clearCell(int row, int col) {
     board.clearCell(row, col);
+    _saveRound();
     notifyListeners();
   }
 
@@ -147,6 +253,7 @@ class SudokuController extends ChangeNotifier {
       selectedCol = null;
       hintError = null;
     }
+    _saveRound();
     notifyListeners();
   }
 
@@ -163,6 +270,7 @@ class SudokuController extends ChangeNotifier {
         selectedCol = null;
 
         _finishIfSolved();
+        _saveRound();
       } else {
         // Show error if user selected filled cell
         hintError = 'Select empty cell';
@@ -182,6 +290,7 @@ class SudokuController extends ChangeNotifier {
   /// Clear all user inputs
   void clearBoard() {
     board.reset();
+    _saveRound();
     notifyListeners();
   }
 
@@ -303,7 +412,7 @@ class SudokuController extends ChangeNotifier {
   Future<void> saveProgress() async {
     final key = 'sudoku_current_level_${player.difficulty.toLowerCase()}';
     final next = (player.currentLevel + 1).clamp(1, 100);
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = _prefs ?? await SharedPreferences.getInstance();
     final saved = prefs.get(key);
     if (saved is! int || saved < next || saved > 100) {
       await prefs.setInt(key, next);
@@ -314,14 +423,13 @@ class SudokuController extends ChangeNotifier {
   Future<int> loadSavedLevel(String difficulty) async {
     await _pendingSave;
     final prefs = await SharedPreferences.getInstance();
-    final key = 'sudoku_current_level_${difficulty.toLowerCase()}';
-    final saved = prefs.get(key);
-    return saved is int ? saved.clamp(1, 100) : 1;
+    return _unlocked(prefs, difficulty);
   }
 
   @override
   void dispose() {
     stopTimer();
+    _saveRound();
     super.dispose();
   }
 }

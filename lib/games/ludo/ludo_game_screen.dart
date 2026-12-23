@@ -15,6 +15,7 @@ import 'ludo_models.dart';
 import 'ludo_controller.dart';
 import 'ludo_board.dart';
 import 'dice_widget.dart';
+import 'ludo_save.dart';
 
 class LudoGameScreen extends StatefulWidget {
   const LudoGameScreen({
@@ -23,12 +24,16 @@ class LudoGameScreen extends StatefulWidget {
     required this.teamMode,
     required this.teams,
     this.random,
+    this.match,
+    this.save,
   });
 
   final List<LudoPlayer> players;
   final bool teamMode;
   final List<Team> teams;
   final Random? random;
+  final LudoController? match;
+  final LudoSave? save;
 
   @override
   State<LudoGameScreen> createState() => _LudoGameScreenState();
@@ -42,6 +47,24 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
   int _gameGeneration = 0; // invalidates stale async waits across restarts
   bool _winDialogShown = false;
   bool _confirmationDialogOpen = false;
+  bool _saveFailed = false;
+  int _saveRevision = 0;
+
+  Future<void> _saveMatch() async {
+    final save = widget.save;
+    if (save == null) return;
+    final revision = ++_saveRevision;
+    bool saved;
+    try {
+      saved = await save.write(controller);
+    } catch (_) {
+      saved = false;
+    }
+    final failed = !saved;
+    if (mounted && revision == _saveRevision && _saveFailed != failed) {
+      setState(() => _saveFailed = failed);
+    }
+  }
 
   @override
   void initState() {
@@ -53,14 +76,23 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
     _gameGeneration++;
     _busy = false;
     _winDialogShown = false;
-    controller = LudoController(
+    controller = widget.match ?? LudoController(
       players: widget.players,
       teamMode: widget.teamMode,
       teams: widget.teams,
       random: widget.random,
-    )..addListener(_onControllerChanged);
+    );
+    controller.addListener(_onControllerChanged);
+    _saveMatch();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _handleTurn();
+      if (!mounted) return;
+      // A saved roll with no playable coin can be between the spin and
+      // the automatic pass. Complete it once instead of allowing a reroll.
+      if (controller.diceRolledThisTurn && controller.validMoveCoinIds.isEmpty) {
+        controller.passTurnAfterNoMove();
+      } else {
+        _handleTurn();
+      }
     });
   }
 
@@ -83,6 +115,7 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
 
   void _onControllerChanged() {
     if (!mounted) return;
+    _saveMatch();
     setState(() {});
     if (controller.status == GameStatus.gameOver) {
       if (!_winDialogShown) {
@@ -265,7 +298,7 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
     final shouldRestart = await _confirmAction(
       title: 'Restart Game?',
       message:
-          'Are you sure you want to restart the game? Current progress will be lost.',
+          'Start over with the same players? This replaces your saved match.',
       confirmLabel: 'Restart',
     );
     if (shouldRestart && mounted) {
@@ -280,6 +313,11 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
 
     return GameLifecycle(
       gameId: 'ludo',
+      exitMessage: controller.status == GameStatus.gameOver
+          ? 'This match is complete. Return to player setup?'
+          : _saveFailed ? 'Could not save your latest turn. Leave anyway?'
+          : widget.save == null ? null
+          : 'Your match is saved on this device. Choose Resume match in Ludo to continue.',
       onPause: _delay.pause,
       onResume: () {
         _delay.resume();
@@ -397,6 +435,7 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
     return Column(
       children: [
         DiceWidget(
+          initialValue: controller.diceValue,
           controller: diceCtrl,
           color: color,
           enabled: canRollNow,

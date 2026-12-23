@@ -17,7 +17,48 @@ const bubbleBlastSpec = GameSpec(
 
 typedef Cell = (int, int); // row, column
 
-class BubbleBlast extends LevelSession with RewardedContinue {
+class BubbleBlast extends LevelSession with RewardedContinue, SavedRound {
+  @override
+  bool get savesProgress => endless;
+
+  @override
+  RoundData snapshot() => {
+    'bubbles': [for (final e in bubbles.entries) [e.key.$1, e.key.$2, e.value]],
+    'current': current, 'next': next, 'seed': incomingSeed, 'ceiling': ceiling,
+    'score': score, 'wave': wave, 'moves': moves, 'descent': descent, 'target': target,
+    'aim': [aim.dx, aim.dy], if (shot != null) 'shot': [shot!.dx, shot!.dy],
+  };
+
+  @override
+  void restoreSnapshot(RoundData data) {
+    int color(dynamic n) => savedInt(n, max: colors.length - 1);
+    Offset vector(dynamic pair) {
+      final v = Offset((pair[0] as num).toDouble(), (pair[1] as num).toDouble());
+      requireSave(v.isFinite);
+      return v;
+    }
+    ceiling = data['ceiling'] as int;
+    bubbles.clear();
+    for (final b in data['bubbles'] as List) {
+      final r = savedInt(b[0], min: ceiling, max: ceiling + 15);
+      final cell = (r, savedInt(b[1], max: width(r) - 1));
+      requireSave(!bubbles.containsKey(cell));
+      bubbles[cell] = color(b[2]);
+    }
+    current = color(data['current']);
+    next = color(data['next']);
+    incomingSeed = savedInt(data['seed']);
+    score = savedInt(data['score']);
+    wave = savedInt(data['wave']);
+    moves = savedInt(data['moves']);
+    descent = savedTime(data['descent']);
+    target = savedTime(data['target']);
+    aim = vector(data['aim']);
+    shot = data['shot'] == null ? null : vector(data['shot']);
+    requireSave(bubbles.isNotEmpty && descent <= target && target < 2 &&
+        (aim.distance - 1).abs() < .001 && aim.dy < 0);
+  }
+
   BubbleBlast(super.options, super.prefs) : super(id: 'bubble_blast') {
     reset();
   }

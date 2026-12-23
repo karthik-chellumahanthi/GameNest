@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../games/chess/chess_save.dart';
 import 'game_help_screen.dart';
 import '../models/game_model.dart';
 import '../services/game_manager.dart';
@@ -22,6 +24,48 @@ class _GameModeScreenState extends State<GameModeScreen> {
   GameMode? selectedMode;
   GameDifficulty? selectedDifficulty;
   bool playAsWhite = true;
+  List<GameModeModel> _matches = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.game.id == 'chess') _refreshMatches();
+  }
+
+  Future<void> _refreshMatches() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    final modes = [
+      const GameModeModel(mode: GameMode.friendMode),
+      for (final difficulty in GameDifficulty.values)
+        for (final white in [true, false])
+          GameModeModel(
+            mode: GameMode.botMode,
+            difficulty: difficulty,
+            playAsWhite: white,
+          ),
+    ];
+    setState(() {
+      _matches = modes
+          .where((m) => prefs.containsKey(ChessSave.key(m)))
+          .toList();
+    });
+  }
+
+  Future<void> _openChess(GameModeModel mode) async {
+    await Navigator.pushNamed(context, '/chess', arguments: mode);
+    if (mounted) await _refreshMatches();
+  }
+
+  String _matchLabel(GameModeModel mode) {
+    if (mode.mode == GameMode.friendMode) return 'Two players';
+    final difficulty = switch (mode.difficulty) {
+      GameDifficulty.easy => 'Easy',
+      GameDifficulty.hard => 'Hard',
+      _ => 'Medium',
+    };
+    return '$difficulty bot · Play as ${mode.playAsWhite ? 'White' : 'Black'}';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -64,6 +108,28 @@ class _GameModeScreenState extends State<GameModeScreen> {
                   ],
                 ),
               ),
+              if (_matches.isNotEmpty) ...[
+                const SizedBox(height: 20),
+                Text(
+                  'Resume match',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                for (final match in _matches)
+                  Card(
+                    elevation: 0,
+                    margin: const EdgeInsets.only(top: 8),
+                    color: Theme.of(context).colorScheme.primaryContainer,
+                    child: ListTile(
+                      leading: const Icon(
+                        Icons.play_circle_fill,
+                        color: Colors.deepPurple,
+                      ),
+                      title: Text(_matchLabel(match)),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _openChess(match),
+                    ),
+                  ),
+              ],
               const SizedBox(height: 40),
 
               // Mode selection section
@@ -147,9 +213,20 @@ class _GameModeScreenState extends State<GameModeScreen> {
                             selectedDifficulty == null)
                     ? null
                     : () => _startGame(context),
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 16.0),
-                  child: Text('Start Game', style: TextStyle(fontSize: 18)),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16.0),
+                  child: Text(
+                    _matches.any(
+                          (m) =>
+                              m.mode == selectedMode &&
+                              (m.mode == GameMode.friendMode ||
+                                  (m.difficulty == selectedDifficulty &&
+                                      m.playAsWhite == playAsWhite)),
+                        )
+                        ? 'Resume Game'
+                        : 'Start Game',
+                    style: const TextStyle(fontSize: 18),
+                  ),
                 ),
               ),
 
@@ -306,6 +383,10 @@ class _GameModeScreenState extends State<GameModeScreen> {
       playAsWhite: playAsWhite,
     );
 
-    GameManager.navigateToGame(context, widget.game.id, gameModeModel);
+    if (widget.game.id == 'chess') {
+      _openChess(gameModeModel);
+    } else {
+      GameManager.navigateToGame(context, widget.game.id, gameModeModel);
+    }
   }
 }

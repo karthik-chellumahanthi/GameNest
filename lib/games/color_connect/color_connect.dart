@@ -15,7 +15,28 @@ const colorSpec = GameSpec(
   ColorConnect.new,
 );
 
-class ColorConnect extends Session {
+class ColorConnect extends Session with SavedRound {
+  @override
+  RoundData snapshot() => {'level': level, 'paths': paths, 'moves': moves};
+
+  @override
+  void restoreSnapshot(RoundData data) {
+    final saved = data['paths'] as List;
+    requireSave(data['level'] == level && saved.length == solution.length);
+    final occupied = <int>{};
+    for (int c = 0; c < saved.length; c++) {
+      final path = savedInts(saved[c], max: rows * columns - 1);
+      for (int i = 0; i < path.length; i++) {
+        final owner = endpoint(path[i]);
+        requireSave(occupied.add(path[i]) &&
+            (i == 0 ? owner == c : distance(path[i - 1], path[i]) == 1 &&
+                (owner < 0 || (owner == c && i == path.length - 1))));
+      }
+      paths[c] = path;
+    }
+    moves = savedInt(data['moves']);
+  }
+
   ColorConnect(super.options, super.prefs) : super(id: 'color_connect') {
     load();
   }

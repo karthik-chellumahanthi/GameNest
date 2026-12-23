@@ -80,7 +80,46 @@ class _Snapshot {
   final int moves;
 }
 
-class Solitaire extends Session {
+class Solitaire extends Session with SavedRound {
+  @override
+  RoundData snapshot() {
+    // The upper half of 0..103 denotes face-up cards.
+    RoundData encode(_Snapshot s) => {
+      'piles': [for (final pile in [s.stock, s.waste, ...s.foundations, ...s.tableau])
+        [for (final card in pile) card.suit * 13 + card.rank - 1 + (card.faceUp ? 52 : 0)]],
+      'score': s.score, 'moves': s.moves,
+    };
+    return {
+      'history': _history.map(encode).toList(),
+      'deal': encode(_Snapshot(_stock, _waste, _foundations, _tableau, _score, _moves)),
+      if (_hint != null) 'hintTime': _hintTimer,
+      if (_autoFinishing) 'auto': true,
+    };
+  }
+
+  @override
+  void restoreSnapshot(RoundData data) {
+    _Snapshot decode(RoundData s) {
+      final piles = [for (final pile in s['piles'] as List) savedInts(pile, max: 103)];
+      final cards = piles.expand((pile) => pile);
+      requireSave(piles.length == 13 && cards.length == 52 &&
+          cards.map((c) => c % 52).toSet().length == 52);
+      final deck = [for (final pile in piles)
+          [for (final c in pile) PlayingCard(c % 52 ~/ 13, c % 13 + 1, faceUp: c >= 52)]];
+      return _Snapshot(deck[0], deck[1], deck.sublist(2, 6), deck.sublist(6),
+          savedInt(s['score']), savedInt(s['moves']));
+    }
+    final history = data['history'] as List;
+    requireSave(history.length <= 200);
+    _history.addAll(history.cast<RoundData>().map(decode));
+    _applySnapshot(decode(data['deal'] as RoundData));
+    if (data['hintTime'] != null) {
+      _hintTimer = savedTime(data['hintTime']);
+      if (_hintTimer > 0) _hint = _findBestHint();
+    }
+    if (data['auto'] == true) startAutoFinish();
+  }
+
   Solitaire(super.options, super.prefs) : super(id: 'solitaire') {
     replay();
   }
@@ -251,7 +290,10 @@ class Solitaire extends Session {
   void undo() {
     if (finished || _history.isEmpty) return;
     _autoFinishing = false;
-    final snap = _history.removeLast();
+    _applySnapshot(_history.removeLast());
+  }
+
+  void _applySnapshot(_Snapshot snap) {
     _stock
       ..clear()
       ..addAll(snap.stock);

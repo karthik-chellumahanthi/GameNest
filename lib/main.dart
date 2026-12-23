@@ -57,7 +57,7 @@ class GameNestApp extends StatelessWidget {
       theme: AppTheme.lightTheme,
       debugShowCheckedModeBanner: false,
       builder: (_, navigator) => RemoteConfigGate(child: navigator!),
-      home: const HomeScreen(),
+      home: const OptionalUpdatePrompt(child: HomeScreen()),
       routes: {
         for (final game in arcadeGames)
           '/${game.id}': (_) => ArcadeScreen(game),

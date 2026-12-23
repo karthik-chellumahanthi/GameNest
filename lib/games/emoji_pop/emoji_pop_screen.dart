@@ -186,9 +186,9 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Exit Game?'),
-        content: const Text(
-          'Are you sure you want to go back? Your progress will be lost.',
-        ),
+        content: Text(game.gameState.isGameOver
+            ? 'This round is complete. Return to setup?'
+            : 'This round won’t be saved. Exit the game?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),

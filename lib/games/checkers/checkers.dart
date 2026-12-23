@@ -39,7 +39,31 @@ class _CheckersUndo {
   final int? forcedCell;
 }
 
-class Checkers extends Session with RewardedContinue {
+class Checkers extends Session with RewardedContinue, SavedRound {
+  @override
+  RoundData snapshot() => {
+    'positions': [
+      for (final s in _undo) [s.board, s.turn, s.quietMoves, s.forcedCell],
+      [_board, _turn, _quietMoves, _forcedChainCell],
+    ],
+    'from': _lastFrom, 'to': _lastTo,
+  };
+
+  @override
+  void restoreSnapshot(RoundData data) {
+    int? cellIndex(dynamic i) => i == null ? null : savedInt(i, max: 63);
+    for (final s in data['positions'] as List) {
+      _undo.add(_CheckersUndo(
+        savedInts(s[0], length: 64, min: -2, max: 2),
+        savedInt(s[1], min: 1, max: 2), savedInt(s[2]), cellIndex(s[3]),
+      ));
+    }
+    _restore(_undo.removeLast());
+    _selected = _forcedChainCell;
+    _lastFrom = cellIndex(data['from']);
+    _lastTo = cellIndex(data['to']);
+  }
+
   Checkers(super.options, super.prefs) : super(id: 'checkers') {
     replay();
   }

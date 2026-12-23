@@ -42,6 +42,15 @@ class ChessEngine {
 
   int get moveCount => _history.length;
 
+  // Snapshots hold the position *before* each move. Replaying this sequence
+  // rebuilds castling, captures, en passant, repetition counts and Undo.
+  Iterable<ChessMove> get moveHistory sync* {
+    for (final position in _history.skip(1)) {
+      yield position.lastMove!;
+    }
+    if (lastMove != null) yield lastMove!;
+  }
+
   PieceColor? get winner =>
       status == ChessGameStatus.checkmate ? turn.opponent : null;
 

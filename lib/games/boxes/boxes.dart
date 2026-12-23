@@ -20,7 +20,25 @@ const boxesSpec = GameSpec(
   Boxes.new,
 );
 
-class Boxes extends Session {
+class Boxes extends Session with SavedRound {
+  @override
+  RoundData snapshot() => {
+    'horizontal': horizontal, 'vertical': vertical, 'owners': owners, 'turn': turn,
+  };
+
+  @override
+  void restoreSnapshot(RoundData data) {
+    for (final (key, cells) in [('horizontal', horizontal), ('vertical', vertical), ('owners', owners)]) {
+      cells.setAll(0, savedInts(data[key], length: cells.length, max: 2));
+    }
+    turn = savedInt(data['turn'], min: 1, max: 2);
+    for (int b = 0; b < owners.length; b++) {
+      requireSave((owners[b] != 0) == (filled(b) == 4));
+      if (owners[b] != 0) scores[owners[b] - 1]++;
+    }
+    requireSave(legal.isNotEmpty);
+  }
+
   Boxes(super.options, super.prefs) : super(id: 'boxes');
   @override
   int get columns => int.parse(options['Dots']!);

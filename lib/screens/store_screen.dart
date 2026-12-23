@@ -23,10 +23,14 @@ class _StoreScreenState extends State<StoreScreen> {
   @override
   void initState() {
     super.initState();
-    BillingService.instance.clearFeedback();
-    if (BillingService.instance.canQueryProducts) {
-      unawaited(BillingService.instance.loadProducts());
-    }
+    // The home update prompt also listens to billing. Notify it only after
+    // the navigator has finished building this route.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final billing = BillingService.instance;
+      billing.clearFeedback();
+      if (billing.canQueryProducts) unawaited(billing.loadProducts());
+    });
   }
 
   void _openTerms(BuildContext context) {

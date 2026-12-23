@@ -2,6 +2,7 @@ import 'package:game_nest/core/widgets/gameplay_banner_space.dart';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/utils/dialog_helper.dart';
 import '../../core/utils/game_delay.dart';
 import '../../core/widgets/game_lifecycle.dart';
@@ -12,6 +13,7 @@ import 'chess_bot.dart';
 import 'chess_engine.dart';
 import 'chess_models.dart';
 import 'chess_piece_painter.dart';
+import 'chess_save.dart';
 
 class ChessGameScreen extends StatefulWidget {
   final GameModeModel gameMode;
@@ -32,7 +34,8 @@ class ChessGameScreen extends StatefulWidget {
 }
 
 class _ChessGameScreenState extends State<ChessGameScreen> {
-  final ChessEngine _engine = ChessEngine();
+  ChessEngine _engine = ChessEngine();
+  SharedPreferences? _prefs;
 
   BoardPos? _selectedSquare;
   List<ChessMove> _legalMovesFromSelected = [];
@@ -85,9 +88,35 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
   void initState() {
     super.initState();
     _flipped = _isBotMode && _humanColor == PieceColor.black;
-    if (_isBotsTurn) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _playBotTurn());
+    _loadMatch();
+  }
+
+  Future<void> _loadMatch() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    _prefs = prefs;
+    final saved = ChessSave.read(prefs, widget.gameMode);
+    if (saved != null) {
+      setState(() {
+        _engine = saved.engine;
+        _flipped = saved.flipped;
+        _usedAdContinue = saved.usedContinue;
+        _hintMove = saved.hint;
+        if (_hintMove case final hint?) {
+          _selectedSquare = hint.from;
+          _legalMovesFromSelected = _engine.legalMovesFor(hint.from);
+        }
+      });
     }
+    if (_isBotsTurn) _playBotTurn();
+  }
+
+  ChessSave get _match => ChessSave(_engine, _flipped, _usedAdContinue, _hintMove);
+
+  void _saveMatch() {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    _match.write(prefs, widget.gameMode);
   }
 
   @override
@@ -97,6 +126,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
   }
 
   void _onSquareTap(BoardPos pos) {
+    if (_prefs == null) return;
     if (_hintPromptOpen || _botThinking || _isBotsTurn || _engine.status.isGameOver) {
       return;
     }
@@ -196,7 +226,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
       !_hintLoading;
 
   Future<void> _requestHint() async {
-    if (!_canRequestHint) return;
+    if (_prefs == null || !_canRequestHint) return;
     final request = ++_hintGeneration;
     setState(() => _hintLoading = true);
 
@@ -234,6 +264,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
         _selectedSquare = move.from;
         _legalMovesFromSelected = legalMoves;
       });
+      _saveMatch();
     } catch (_) {
       if (mounted && request == _hintGeneration) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -266,6 +297,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
       _legalMovesFromSelected = [];
       _clearHint();
     });
+    _saveMatch();
 
     if (_engine.status.isGameOver) {
       _maybeShowGameOverDialog();
@@ -295,6 +327,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
     _botThinking = false;
     if (botMove != null) {
       _engine.makeMove(botMove);
+      _saveMatch();
     }
 
     setState(() {
@@ -329,6 +362,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
       _gameOverDialogShown = false;
       _reviewingResult = false;
     });
+    _saveMatch();
   }
 
   void _restartGame() {
@@ -340,6 +374,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
     _reviewingResult = false;
     _usedAdContinue = false;
     _engine.reset();
+    _saveMatch();
     setState(() {
       _selectedSquare = null;
       _legalMovesFromSelected = [];
@@ -350,8 +385,8 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
   }
 
   Future<void> _confirmRestart() async {
-    if (_dialogOpen || !mounted) return;
-    if (_engine.moveCount == 0 || _engine.status.isGameOver) {
+    if (_prefs == null || _dialogOpen || !mounted) return;
+    if (!_match.hasProgress) {
       _restartGame();
       return;
     }
@@ -395,6 +430,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
         _engine.undoMove();
       }
     });
+    _saveMatch();
     if (_isBotsTurn) _playBotTurn();
   }
 
@@ -518,6 +554,9 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
 
     return GameLifecycle(
       gameId: 'chess',
+      exitMessage: _match.hasProgress
+          ? 'Your match is saved on this device. Resume it from Chess setup.'
+          : 'Leave this chess match?',
       onPause: _delay.pause,
       onResume: _delay.resume,
       child: Scaffold(
@@ -541,7 +580,10 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
             IconButton(
               tooltip: 'Flip board',
               icon: const Icon(Icons.swap_vert),
-              onPressed: () => setState(() => _flipped = !_flipped),
+              onPressed: () {
+                setState(() => _flipped = !_flipped);
+                _saveMatch();
+              },
             ),
             IconButton(
               tooltip: 'Undo move',

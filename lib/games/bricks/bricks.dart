@@ -1,5 +1,6 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../arcade/session.dart';
 
 const brickSpec = GameSpec(
@@ -31,15 +32,45 @@ class Ball {
 
 class Bricks extends Session {
   static const _gameOver = 'Game over';
+  static const _completedKey = 'bricks_highest_completed';
+
+  static int startingLevel(SharedPreferences prefs) {
+    final completed = prefs.get(_completedKey);
+    return completed is int && completed > 0 && completed < 0x7fffffff
+        ? completed + 1
+        : 1;
+  }
 
   Bricks(super.options, super.prefs) : super(id: 'bricks') {
+    level = startingLevel(prefs);
     buildLevel();
   }
   @override
   int get columns => 1;
   @override
   double get aspect => .74;
-  int level = 1, score = 0, lives = 1;
+  late int level;
+  int score = 0, lives = 1;
+  Future<bool>? _checkpointWrite;
+
+  Future<bool> _saveCompletedLevel(int completed) async {
+    try {
+      return await prefs.setInt(_completedKey, completed);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> confirmCheckpoint() async {
+    final pending = _checkpointWrite;
+    if (pending == null || await pending) return true;
+    // SharedPreferences updates its memory cache before writing to disk.
+    final completed = max(level, startingLevel(prefs)) - 1;
+    final retry = _saveCompletedLevel(completed);
+    _checkpointWrite = retry;
+    return retry;
+  }
+
   bool _usedAdContinue = false;
   bool _heartSpawnedThisGame = false;
   bool get canContinueAfterGameOver => result == _gameOver && !_usedAdContinue;
@@ -189,6 +220,9 @@ class Bricks extends Session {
       }
     }
     if (bricks.every((b) => b.hp < 0)) {
+      if (level >= startingLevel(prefs)) {
+        _checkpointWrite = _saveCompletedLevel(level);
+      }
       level++;
       buildLevel();
     } else if (falling && balls.isEmpty) {

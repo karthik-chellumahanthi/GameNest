@@ -34,6 +34,14 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "gamenest/pictures")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "directory") {
+                    result.success(noBackupFilesDir.absolutePath)
+                } else {
+                    result.notImplemented()
+                }
+            }
         val networks = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "gamenest/connectivity")
             .setMethodCallHandler { call, result ->

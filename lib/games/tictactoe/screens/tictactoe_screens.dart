@@ -25,6 +25,9 @@ class _TicTacToeGameScreenState extends State<TicTacToeGameScreen> {
     );
     return GameLifecycle(
       gameId: 'tictactoe',
+      exitMessage: roundEnded
+          ? 'This round is complete. Return to setup?'
+          : 'This round won’t be saved. Exit the game?',
       onPause: controller.delay.pause,
       onResume: controller.delay.resume,
       child: Scaffold(

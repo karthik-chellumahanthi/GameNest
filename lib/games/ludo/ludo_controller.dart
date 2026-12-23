@@ -28,6 +28,70 @@ class LudoController extends ChangeNotifier {
     Random? random,
   }) : _random = random ?? Random();
 
+  factory LudoController.match(List<PlayerType> types, {required bool teamMode}) {
+    if (types.length < 2 || types.length > 4 || (teamMode && types.length != 4)) {
+      throw const FormatException('Invalid Ludo player count');
+    }
+    final players = List.generate(types.length, (i) => LudoPlayer(
+      id: 'ABCD'[i],
+      color: types.length == 2 && i == 1 ? PlayerColorEnum.yellow : PlayerColorEnum.values[i],
+      type: teamMode ? PlayerType.human : types[i],
+      teamId: teamMode ? (i.isEven ? 'team_a' : 'team_b') : null,
+    ));
+    return LudoController(players: players, teamMode: teamMode, teams: [
+      if (teamMode) ...[
+        Team(id: 'team_a', name: 'Team A', playerIds: const ['A', 'C']),
+        Team(id: 'team_b', name: 'Team B', playerIds: const ['B', 'D']),
+      ],
+    ]);
+  }
+
+  Map<String, dynamic> snapshot() => {
+    'team': teamMode,
+    'types': [for (final p in players) p.type.name],
+    'positions': [for (final p in players) for (final c in p.coins) c.pathIndex],
+    'turn': currentPlayerIndex, 'die': diceValue, 'rolled': diceRolledThisTurn,
+    'sixes': consecutiveSixes, 'extra': extraTurnPending,
+    'humanRolls': _humanRolls, 'nextOffer': _nextOfferRoll,
+  };
+
+  factory LudoController.restore(Map<String, dynamic> data) {
+    final match = LudoController.match(
+      [for (final t in data['types'] as List) PlayerType.values.byName(t as String)],
+      teamMode: data['team'] as bool,
+    );
+    final positions = List<int>.from(data['positions'] as List);
+    if (positions.length != 4 * match.players.length ||
+        positions.any((v) => v < -1 || v > 57)) {
+      throw const FormatException('Invalid Ludo positions');
+    }
+    int i = 0;
+    for (final player in match.players) {
+      for (final coin in player.coins) {
+        coin.pathIndex = positions[i++];
+      }
+    }
+    match.currentPlayerIndex = data['turn'] as int;
+    match.diceValue = data['die'] as int;
+    match.diceRolledThisTurn = data['rolled'] as bool;
+    match.consecutiveSixes = data['sixes'] as int;
+    match.extraTurnPending = data['extra'] as bool;
+    match._humanRolls = data['humanRolls'] as int;
+    match._nextOfferRoll = data['nextOffer'] as int;
+    match._checkWinConditions();
+    if (match.status == GameStatus.gameOver || match.currentPlayer.hasWon ||
+        match.diceValue < 1 || match.diceValue > 6 ||
+        match.consecutiveSixes < 0 || match.consecutiveSixes > 2 ||
+        match._humanRolls < 0 || match._nextOfferRoll < 0) {
+      throw const FormatException('Invalid Ludo turn');
+    }
+    if (match.diceRolledThisTurn) {
+      match.status = GameStatus.moving;
+      match.validMoveCoinIds = match._computeValidMoves(match.currentPlayer, match.diceValue);
+    }
+    return match;
+  }
+
   final List<LudoPlayer> players;
   final bool teamMode;
   final List<Team> teams;
