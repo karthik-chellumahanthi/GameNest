@@ -326,6 +326,7 @@ class _ArcadeState extends State<ArcadeScreen>
   @override
   void dispose() {
     if (!leaving && game?.finished == false) _save();
+    game?.dispose();
     ticker.dispose();
     brickRepaint.dispose();
     transform.dispose();
@@ -833,13 +834,17 @@ class _ArcadeState extends State<ArcadeScreen>
           replayLabel,
           () {
             game.replay();
+            game.dispose();
             start(fresh: true);
           },
         ));
       }
     }
     if (game.finished) {
-      choices.add(('Setup', () => setState(() => this.game = null)));
+      choices.add(('Setup', () => setState(() {
+        game.dispose();
+        this.game = null;
+      })));
     }
 
     final theme = Theme.of(context);

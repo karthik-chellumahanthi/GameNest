@@ -8,6 +8,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'ludo_models.dart';
 import 'ludo_controller.dart';
+import 'ludo_motion.dart';
 
 const int kGridSize = 15;
 
@@ -24,11 +25,15 @@ class LudoBoard extends StatelessWidget {
     required this.controller,
     required this.boardSize,
     required this.onCoinTap,
+    this.motion,
+    this.progress = kAlwaysCompleteAnimation,
   });
 
   final LudoController controller;
   final double boardSize;
   final void Function(LudoCoin coin) onCoinTap;
+  final LudoMotion? motion;
+  final Animation<double> progress;
 
   double get _cell => boardSize / kGridSize;
 
@@ -39,9 +44,11 @@ class LudoBoard extends StatelessWidget {
       height: boardSize,
       child: Stack(
         children: [
-          CustomPaint(
-            size: Size.square(boardSize),
-            painter: _BoardPainter(),
+          RepaintBoundary(
+            child: CustomPaint(
+              size: Size.square(boardSize),
+              painter: _BoardPainter(),
+            ),
           ),
           ..._buildCoins(),
         ],
@@ -50,78 +57,87 @@ class LudoBoard extends StatelessWidget {
   }
 
   List<Widget> _buildCoins() {
-    // Group coins that currently share a grid cell so we can spread them
-    // out with a small offset instead of drawing them fully overlapped.
-    final Map<Offset, List<LudoCoin>> byCell = {};
-    for (final p in controller.players) {
-      for (final c in p.coins) {
-        final pos = LudoPaths.gridPositionOf(c);
-        final inset = c.state == CoinState.base ? 0.5 : 0.0;
-        final origin = Offset((pos[0] - inset) * _cell, (pos[1] - inset) * _cell);
-        byCell.putIfAbsent(origin, () => []).add(c);
+    final layout = motion?.end ?? LudoLayout(controller);
+    final coins = <Widget>[];
+    final playable = <Widget>[];
+    final movers = <Widget>[];
+    final returning = <Widget>[];
+
+    // Coins of the same color on one square have the same legal destination.
+    // Give that square one tap target, independent of the stack's paint order.
+    final targets = <Offset, LudoCoin>{};
+    if (motion == null && controller.status == GameStatus.moving) {
+      for (final coin in controller.currentPlayer.coins) {
+        if (controller.validMoveCoinIds.contains(coin.id)) {
+          targets.putIfAbsent(LudoLayout.centerOf(coin), () => coin);
+        }
       }
     }
 
-    final widgets = <Widget>[];
-    byCell.forEach((origin, coins) {
-      final isHighlighted = coins.any(
-        (c) => controller.validMoveCoinIds.contains(c.id) &&
-            _ownerOf(c) == controller.currentPlayer,
+    layout.positions.forEach((coin, position) {
+      final center = LudoLayout.centerOf(coin);
+      final path = motion?.paths[coin];
+      final movable = targets[center] == coin;
+      final piece = SizedBox.square(
+        key: ValueKey(coin.id),
+        dimension: _cell * .8,
+        child: _CoinWidget(
+          coin: coin,
+          cellSize: _cell,
+          isMovable: movable,
+        ),
       );
-      for (var i = 0; i < coins.length; i++) {
-        final coin = coins[i];
-        final jitter = _jitterFor(i, coins.length);
-        final isMovable = controller.validMoveCoinIds.contains(coin.id) &&
-            _ownerOf(coin) == controller.currentPlayer;
-        widgets.add(
-          AnimatedPositioned(
-            key: ValueKey(coin.id),
-            duration: const Duration(milliseconds: 320),
-            curve: Curves.easeInOut,
-            left: origin.dx + jitter.dx,
-            top: origin.dy + jitter.dy,
-            width: _cell * 0.8,
-            height: _cell * 0.8,
-            child: _CoinWidget(
-              coin: coin,
-              cellSize: _cell,
-              isMovable: isMovable,
-              onTap: () => onCoinTap(coin),
-            ),
-          ),
-        );
+      // The visual spread of a stack never shifts its square's hit area.
+      Widget placeAt(Offset point, Widget? child) => Transform.translate(
+        offset: (point - center) * _cell,
+        child: child,
+      );
+      final face = Center(
+        child: path == null
+            ? placeAt(position.center, piece)
+            : AnimatedBuilder(
+                animation: progress,
+                child: piece,
+                builder: (context, child) =>
+                    placeAt(path.transform(progress.value), child),
+              ),
+      );
+      final List<Widget> layer;
+      if (path != null) {
+        layer = coin.isAtBase ? returning : movers;
+      } else {
+        layer = movable ? playable : coins;
       }
-      if (isHighlighted) {
-        widgets.add(
-          Positioned(
-            left: origin.dx,
-            top: origin.dy,
+      final canTap = movable && !controller.isCurrentPlayerBot;
+      layer.add(
+        Positioned.fromRect(
+          key: ObjectKey(coin),
+          rect: Rect.fromCenter(
+            center: center * _cell,
             width: _cell,
             height: _cell,
-            child: IgnorePointer(
-              child: Container(
+          ),
+          child: IgnorePointer(
+            ignoring: !canTap,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: canTap ? () => onCoinTap(coin) : null,
+              child: DecoratedBox(
+                position: DecorationPosition.foreground,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 2),
+                  border: movable
+                      ? Border.all(color: Colors.white, width: 2)
+                      : null,
                 ),
+                child: face,
               ),
             ),
           ),
-        );
-      }
+        ),
+      );
     });
-    return widgets;
-  }
-
-  LudoPlayer _ownerOf(LudoCoin c) =>
-      controller.players.firstWhere((p) => p.coins.contains(c));
-
-  Offset _jitterFor(int i, int total) {
-    if (total <= 1) return Offset(_cell * 0.1, _cell * 0.1);
-    // Small 2x2 spread so stacked coins remain individually tappable.
-    final dx = (i % 2 == 0) ? _cell * 0.02 : _cell * 0.22;
-    final dy = (i < 2) ? _cell * 0.02 : _cell * 0.22;
-    return Offset(dx, dy);
+    return [...coins, ...playable, ...movers, ...returning];
   }
 }
 
@@ -130,49 +146,44 @@ class _CoinWidget extends StatelessWidget {
     required this.coin,
     required this.cellSize,
     required this.isMovable,
-    required this.onTap,
   });
 
   final LudoCoin coin;
   final double cellSize;
   final bool isMovable;
-  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final color = kPlayerColors[coin.color]!;
-    return GestureDetector(
-      onTap: isMovable ? onTap : null,
-      child: AnimatedScale(
-        scale: isMovable ? 1.12 : 1.0,
-        duration: const Duration(milliseconds: 250),
-        child: Container(
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-            border: Border.all(color: Colors.white, width: 2),
-            boxShadow: [
+    return AnimatedScale(
+      scale: isMovable ? 1.12 : 1.0,
+      duration: const Duration(milliseconds: 250),
+      child: Container(
+        decoration: BoxDecoration(
+          color: color,
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white, width: 2),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.35),
+              blurRadius: isMovable ? 6 : 3,
+              offset: const Offset(0, 2),
+            ),
+            if (isMovable)
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.35),
-                blurRadius: isMovable ? 6 : 3,
-                offset: const Offset(0, 2),
+                color: color.withValues(alpha: 0.9),
+                blurRadius: 10,
+                spreadRadius: 1,
               ),
-              if (isMovable)
-                BoxShadow(
-                  color: color.withValues(alpha: 0.9),
-                  blurRadius: 10,
-                  spreadRadius: 1,
-                ),
-            ],
-          ),
-          child: Center(
-            child: Container(
-              width: cellSize * 0.28,
-              height: cellSize * 0.28,
-              decoration: const BoxDecoration(
-                color: Colors.white24,
-                shape: BoxShape.circle,
-              ),
+          ],
+        ),
+        child: Center(
+          child: Container(
+            width: cellSize * 0.28,
+            height: cellSize * 0.28,
+            decoration: const BoxDecoration(
+              color: Colors.white24,
+              shape: BoxShape.circle,
             ),
           ),
         ),

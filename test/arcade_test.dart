@@ -153,6 +153,31 @@ void main() {
     resumed.move(-1, 0);
     expect(resumed.board.where((v) => v != 0).length, 1);
   });
+  testWidgets('Minesweeper Hard fits a portrait board above the banner', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 830);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    AdService.instance.resetForTest();
+    addTearDown(AdService.instance.resetForTest);
+    await tester.pumpWidget(const MaterialApp(home: ArcadeScreen(minesSpec)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hard'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Play'));
+    await tester.pumpAndSettle();
+    final board = tester.getRect(find.byKey(const ValueKey('board_mines')));
+    final banner = tester.getTopLeft(find.byType(GameplayBannerSpace));
+    expect(board.width / 16, closeTo(board.height / 30, .01));
+    expect(board.bottom, lessThanOrEqualTo(banner.dy + .01));
+    expect(board.width / 16, greaterThan((390 - 16) / 30));
+    await tester.tapAt(board.bottomRight - Offset(board.width / 32, board.height / 60));
+    await tester.pump();
+    final state = SavedRound.read(prefs, 'mines', {'Mode': 'Hard'})!['state'];
+    expect(state['bombs'], hasLength(99));
+    expect(state['open'], contains(479));
+  });
+
   test('mines first tap safe, correct count, flags optional for victory', () {
     final g = Mines(defaults(minesSpec), prefs);
     g.reveal(40);

@@ -193,7 +193,7 @@ const gameGuides = <String, GameGuide>{
     [
       (
         'Roll and choose',
-        'Set up human or computer players. On your turn tap the die, let it settle and tap a highlighted coin. A six can bring a coin out onto its start square. You can instead spend the roll moving a coin already on the track.',
+        'Set up human or computer players. On your turn tap the die and let it settle. Your playable coins appear on top of any stacks. Tap anywhere in a highlighted square to move one coin. With a six, you can bring a coin out of the yard or move one already on the track.',
       ),
       (
         'Move safely',
@@ -470,6 +470,10 @@ const gameGuides = <String, GameGuide>{
       'Choose a challenge',
       'Pick a difficulty and collection. Relax lets you search at your own pace. Challenge runs against the clock. Daily gives you a dated puzzle. If time runs out in Challenge, Watch ad to continue gives you 30 more seconds once per puzzle. Found words stay highlighted.',
     ),
+    (
+      'Play another puzzle',
+      'Play next gives you a new set of words from your collection. Relax and Challenge avoid recently played words on this device. Daily keeps the same puzzle until midnight.',
+    ),
   ]),
   'boxes': GameGuide(
     'Claim more boxes than the other player by drawing their final sides.',
@@ -725,7 +729,7 @@ const gameGuides = <String, GameGuide>{
     [
       (
         'Watch and listen',
-        'Wait while the game plays the pattern. Notice the pad positions and their symbols, including any pad that flashes twice. Sound on adds a cue. Silent mode still shows the full pattern.',
+        'Each pad has its own tone. Listen for the same tone when you tap that pad. Use your phone’s media volume to adjust the sound. In Silent mode, follow the flashes and symbols, including any pad that flashes twice.',
       ),
       (
         'Echo the whole sequence',

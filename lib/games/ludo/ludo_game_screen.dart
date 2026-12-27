@@ -14,6 +14,7 @@ import '../../core/widgets/game_lifecycle.dart';
 import 'ludo_models.dart';
 import 'ludo_controller.dart';
 import 'ludo_board.dart';
+import 'ludo_motion.dart';
 import 'dice_widget.dart';
 import 'ludo_save.dart';
 
@@ -39,8 +40,12 @@ class LudoGameScreen extends StatefulWidget {
   State<LudoGameScreen> createState() => _LudoGameScreenState();
 }
 
-class _LudoGameScreenState extends State<LudoGameScreen> {
+class _LudoGameScreenState extends State<LudoGameScreen>
+    with SingleTickerProviderStateMixin {
   late LudoController controller;
+  late LudoLayout _layout;
+  late final AnimationController _travel;
+  LudoMotion? _motion;
   final diceCtrl = DiceWidgetController();
   bool _busy = false; // guards against overlapping bot/animation actions
   final _delay = GameDelay();
@@ -69,6 +74,12 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
   @override
   void initState() {
     super.initState();
+    _travel = AnimationController(vsync: this)
+      ..addStatusListener((status) {
+        if (status != AnimationStatus.completed) return;
+        setState(() => _motion = null);
+        _handleTurn();
+      });
     _initController();
   }
 
@@ -82,6 +93,7 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
       teams: widget.teams,
       random: widget.random,
     );
+    _layout = LudoLayout(controller);
     controller.addListener(_onControllerChanged);
     _saveMatch();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -98,6 +110,8 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
 
   void _restartGame() {
     _delay.cancel();
+    _travel.reset();
+    _motion = null;
     _gameGeneration++;
     _busy = false;
     _winDialogShown = false;
@@ -108,6 +122,7 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
   @override
   void dispose() {
     _delay.cancel();
+    _travel.dispose();
     controller.removeListener(_onControllerChanged);
     controller.dispose();
     super.dispose();
@@ -116,7 +131,23 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
   void _onControllerChanged() {
     if (!mounted) return;
     _saveMatch();
-    setState(() {});
+    final next = LudoLayout(controller);
+    final motion = LudoMotion.between(_layout, next);
+    setState(() {
+      _layout = next;
+      _motion = motion;
+    });
+    if (motion != null) {
+      _travel.duration = motion.duration;
+      _travel.reset();
+      if (!_delay.paused && !_confirmationDialogOpen) _travel.forward();
+      return;
+    }
+    _handleTurn();
+  }
+
+  void _handleTurn() {
+    if (_motion != null || _delay.paused || _confirmationDialogOpen) return;
     if (controller.status == GameStatus.gameOver) {
       if (!_winDialogShown) {
         _winDialogShown = true;
@@ -124,10 +155,6 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
       }
       return;
     }
-    _handleTurn();
-  }
-
-  void _handleTurn() {
     if (controller.releaseOfferCount > 0) {
       _offerRelease();
     } else {
@@ -200,7 +227,7 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
   }
 
   Future<void> _onDiceTap() async {
-    if (_busy || _confirmationDialogOpen) return;
+    if (_busy || _motion != null || _delay.paused || _confirmationDialogOpen) return;
     if (controller.diceRolledThisTurn) return;
     if (controller.isCurrentPlayerBot) return;
     if (controller.status == GameStatus.gameOver) return;
@@ -223,7 +250,8 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
   }
 
   void _onCoinTap(LudoCoin coin) {
-    if (_busy) return;
+    if (_busy || _motion != null || _delay.paused || _confirmationDialogOpen) return;
+    if (controller.status == GameStatus.gameOver) return;
     if (controller.isCurrentPlayerBot) return;
     if (!controller.validMoveCoinIds.contains(coin.id)) return;
     final owner = controller.players.firstWhere((p) => p.coins.contains(coin));
@@ -295,20 +323,34 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
   }
 
   Future<void> _confirmRestart() async {
+    if (_confirmationDialogOpen) return;
+    _travel.stop();
     final shouldRestart = await _confirmAction(
       title: 'Restart Game?',
       message:
           'Start over with the same players? This replaces your saved match.',
       confirmLabel: 'Restart',
     );
-    if (shouldRestart && mounted) {
+    if (!mounted) return;
+    if (shouldRestart) {
       _restartGame();
+    } else {
+      _resumeTurn();
+    }
+  }
+
+  void _resumeTurn() {
+    if (_delay.paused || _confirmationDialogOpen) return;
+    if (_motion != null) {
+      _travel.forward();
+    } else {
+      _handleTurn();
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final current = controller.currentPlayer;
+    final current = _motion?.player ?? controller.currentPlayer;
     final color = kPlayerColors[current.color]!;
 
     return GameLifecycle(
@@ -318,17 +360,20 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
           : _saveFailed ? 'Could not save your latest turn. Leave anyway?'
           : widget.save == null ? null
           : 'Your match is saved on this device. Choose Resume match in Ludo to continue.',
-      onPause: _delay.pause,
+      onPause: () {
+        _delay.pause();
+        _travel.stop();
+      },
       onResume: () {
         _delay.resume();
-        _handleTurn();
+        _resumeTurn();
       },
       child: Scaffold(
         bottomNavigationBar: const GameplayBannerSpace(gameId: 'ludo'),
         appBar: AppBar(
           title: const Text('Ludo'),
           actions: [
-            if (controller.status == GameStatus.gameOver)
+            if (controller.status == GameStatus.gameOver && _motion == null)
               IconButton(tooltip: 'Show result', icon: const Icon(Icons.emoji_events_outlined), onPressed: _showWinDialog),
             IconButton(
               tooltip: 'Restart',
@@ -375,6 +420,8 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
                     Center(
                       child: LudoBoard(
                         controller: controller,
+                        motion: _motion,
+                        progress: _travel,
                         boardSize: boardSize,
                         onCoinTap: _onCoinTap,
                       ),
@@ -429,6 +476,7 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
 
   Widget _buildDiceArea(LudoPlayer current, Color color) {
     final canRollNow =
+        _motion == null &&
         !controller.diceRolledThisTurn &&
         !controller.isCurrentPlayerBot &&
         controller.status != GameStatus.gameOver;
@@ -443,7 +491,9 @@ class _LudoGameScreenState extends State<LudoGameScreen> {
         ),
         const SizedBox(height: 6),
         Text(
-          controller.isCurrentPlayerBot
+          _motion != null
+              ? 'Moving…'
+              : controller.isCurrentPlayerBot
               ? 'Bot is thinking…'
               : controller.diceRolledThisTurn
               ? 'Tap a highlighted coin to move'

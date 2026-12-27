@@ -311,8 +311,11 @@ void main() {
       await tester.tap(find.byType(DiceWidget));
       await _pumpFor(tester, const Duration(milliseconds: 950));
       await tester.tap(find.byKey(const ValueKey('red_0')));
-      await tester.pump(); // triggers Bot B turn scheduling
-
+      await tester.pump();
+      // Bot B waits for the two-square move to finish before its turn starts.
+      expect(find.text("Player A's turn"), findsOneWidget);
+      expect(tester.widget<DiceWidget>(find.byType(DiceWidget)).enabled, isFalse);
+      await _pumpFor(tester, const Duration(milliseconds: 350));
       expect(find.text("Player B's turn"), findsOneWidget);
 
       // Bot B waits 600ms + dice spin (~850ms) + 250ms + 450ms -> passes back to Human A.

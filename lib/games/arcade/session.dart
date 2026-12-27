@@ -68,6 +68,7 @@ abstract class Session {
   void up(Offset p, Offset d) {}
   void replay() {}
   void cancel() {}
+  void dispose() {}
   void hold(Offset p) {}
   void draw(Canvas c, Size s);
   List<(String, VoidCallback)> get actions => [];

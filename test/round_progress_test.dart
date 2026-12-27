@@ -90,6 +90,28 @@ void main() {
     },
   );
 
+  test('Minesweeper rotates old Hard saves only once and preserves clues', () async {
+    final game = Mines({'Mode': 'Hard'}, prefs);
+    game.restoreSnapshot({
+      'bombs': List.generate(99, (i) => i),
+      'open': [99],
+      'flags': [0, 479],
+      'flagMode': true,
+      'continued': true,
+      'time': 42.5,
+    });
+    expect((game.rows, game.columns, game.count), (30, 16, 99));
+    expect(game.open, {156});
+    expect(game.flags, {15, 464});
+    expect(game.bombs, contains(15));
+    expect(game.around(156).where(game.bombs.contains), hasLength(4));
+    final restored = await reload(game);
+    expect(restored.open, {156});
+    expect(restored.time, 42.5);
+    restored.reveal(restored.bombs.firstWhere((i) => !restored.flags.contains(i)));
+    expect(restored.canContinueAfterGameOver, isFalse);
+  });
+
   test(
     'custom Minesweeper retains flags, time, layout and spent continue',
     () async {

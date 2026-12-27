@@ -16,16 +16,32 @@ const minesSpec = GameSpec(
 class Mines extends Session with SavedRound {
   @override
   RoundData snapshot() => {
-    'bombs': bombs.toList(), 'open': open.toList(), 'flags': flags.toList(),
-    'flagMode': flagMode, 'continued': _usedAdContinue, 'time': time,
+    'columns': columns,
+    'bombs': bombs.toList(),
+    'open': open.toList(),
+    'flags': flags.toList(),
+    'flagMode': flagMode,
+    'continued': _usedAdContinue,
+    'time': time,
   };
 
   @override
   void restoreSnapshot(RoundData data) {
     final size = rows * columns;
-    bombs.addAll(savedInts(data['bombs'], max: size - 1));
-    open.addAll(savedInts(data['open'], max: size - 1));
-    flags.addAll(savedInts(data['flags'], max: size - 1));
+    // Hard saves from before the portrait layout used 30 columns. Rotate
+    // all three sets together to preserve each revealed cell's neighbours.
+    final savedColumns = data['columns'] ?? (mode == 'Hard' ? rows : columns);
+    final rotate = mode == 'Hard' && savedColumns == rows;
+    requireSave(savedColumns == columns || rotate);
+    Iterable<int> cells(String key) {
+      final indices = savedInts(data[key], max: size - 1);
+      if (!rotate) return indices;
+      return indices.map((i) => (i % rows) * columns + (columns - 1 - i ~/ rows));
+    }
+
+    bombs.addAll(cells('bombs'));
+    open.addAll(cells('open'));
+    flags.addAll(cells('flags'));
     started = bombs.isNotEmpty;
     requireSave((started ? bombs.length == count : open.isEmpty) &&
         open.length < size - count && !open.any(bombs.contains) && !open.any(flags.contains));
@@ -39,17 +55,18 @@ class Mines extends Session with SavedRound {
   int custom(String key, int fallback, int max) =>
       (int.tryParse(options[key] ?? '') ?? fallback).clamp(1, max);
   @override
-  int get rows => mode == 'Custom'
-      ? custom('Rows', 9, 40)
-      : mode == 'Easy'
-      ? 9
-      : 16;
+  int get rows => switch (mode) {
+    'Custom' => custom('Rows', 9, 40),
+    'Easy' => 9,
+    'Hard' => 30,
+    _ => 16,
+  };
   @override
-  int get columns => mode == 'Custom'
-      ? custom('Columns', 9, 40)
-      : mode == 'Hard'
-      ? 30
-      : rows;
+  int get columns => switch (mode) {
+    'Custom' => custom('Columns', 9, 40),
+    'Hard' => 16,
+    _ => rows,
+  };
   int get count => mode == 'Custom'
       ? custom('Mines', 10, 1600).clamp(0, rows * columns - 1)
       : mode == 'Easy'
