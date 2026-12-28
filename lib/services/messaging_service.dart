@@ -249,17 +249,23 @@ class MessagingService {
       nav.push(MaterialPageRoute<void>(builder: (_) => const ProfileScreen()));
       return;
     }
-    if (route == '/fruit_merge' ||
-        route == '/tictactoe' ||
-        route == '/sudoku' ||
-        route == '/ludo' ||
+    if (_directGameRoutes.contains(route) ||
         arcadeGames.any((g) => '/${g.id}' == route)) {
       nav.pushNamed(route);
     }
   }
 
+  static const Set<String> _directGameRoutes = <String>{
+    '/fruit_merge',
+    '/tictactoe',
+    '/sudoku',
+    '/ludo',
+    '/emoji_pop',
+    '/chess',
+    '/memory',
+  };
+
   /// Normalizes supported notification `route` payloads into canonical app routes.
-  @visibleForTesting
   static String? normalizeNotificationRoute(Object? rawRoute) {
     if (rawRoute is! String) return null;
     final trimmed = rawRoute.trim();
@@ -267,10 +273,7 @@ class MessagingService {
     final normalized = trimmed.startsWith('/') ? trimmed : '/$trimmed';
     if (normalized == '/store' ||
         normalized == '/profile' ||
-        normalized == '/fruit_merge' ||
-        normalized == '/tictactoe' ||
-        normalized == '/sudoku' ||
-        normalized == '/ludo' ||
+        _directGameRoutes.contains(normalized) ||
         arcadeGames.any((g) => '/${g.id}' == normalized)) {
       return normalized;
     }

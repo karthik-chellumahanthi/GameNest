@@ -1,5 +1,12 @@
 /// Enum for game difficulty levels
-enum GameDifficulty { easy, medium, hard }
+enum GameDifficulty {
+  easy,
+  medium,
+  hard,
+  extreme;
+
+  String get label => '${name[0].toUpperCase()}${name.substring(1)}';
+}
 
 /// Enum for game modes
 enum GameMode { friendMode, botMode }

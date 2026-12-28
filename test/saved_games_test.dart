@@ -144,6 +144,8 @@ void main() {
     expect(find.textContaining('saved on this device'), findsOneWidget);
     await tester.tap(find.text('Exit'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Resume Game'));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Two players'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Two players'));

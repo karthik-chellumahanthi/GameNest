@@ -76,19 +76,25 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   test(
-    'all 300 Sudoku puzzles have the advertised clues and exactly one answer',
+    'all 400 Sudoku puzzles have the advertised clues and exactly one answer',
     () {
       final puzzles = <String>{};
       for (final (difficulty, blanks) in [
-        ('Easy', 35),
-        ('Medium', 45),
-        ('Hard', 55),
+        ('Easy', equals(35)),
+        ('Medium', equals(45)),
+        ('Hard', equals(55)),
+        ('Extreme', inInclusiveRange(57, 59)),
       ]) {
         for (var n = 1; n <= 100; n++) {
           final level = SudokuLevelData.getLevel(difficulty, n);
+          expect((level.difficulty, level.levelNumber), (difficulty, n));
           final values = level.puzzle.expand((row) => row);
           expect(puzzles.add(values.join()), isTrue);
-          expect(values.where((v) => v == 0).length, blanks);
+          expect(
+            values.where((v) => v == 0).length,
+            blanks,
+            reason: '$difficulty $n',
+          );
           for (var r = 0; r < 9; r++) {
             final units = [
               level.solution[r],

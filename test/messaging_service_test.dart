@@ -79,7 +79,12 @@ void main() {
       );
       expect(MessagingService.normalizeNotificationRoute('sudoku'), '/sudoku');
       expect(MessagingService.normalizeNotificationRoute('/snake'), '/snake');
-      expect(MessagingService.normalizeNotificationRoute('/chess'), isNull);
+      expect(MessagingService.normalizeNotificationRoute('/chess'), '/chess');
+      expect(MessagingService.normalizeNotificationRoute('/memory'), '/memory');
+      expect(
+        MessagingService.normalizeNotificationRoute('emoji_pop'),
+        '/emoji_pop',
+      );
       expect(MessagingService.normalizeNotificationRoute('/unknown'), isNull);
       expect(MessagingService.normalizeNotificationRoute(null), isNull);
     },

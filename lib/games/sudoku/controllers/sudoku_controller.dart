@@ -65,8 +65,14 @@ class SudokuController extends ChangeNotifier {
           throw const FormatException('Invalid Sudoku round');
         }
         final restored = _createBoardFromPuzzle(level.puzzle, level.solution);
+        // Older rounds have no marks. Ignore damaged notes without losing answers.
+        final marks = data['marks'];
+        final validMarks =
+            marks is String && RegExp(r'^[0-9]{81}$').hasMatch(marks);
         for (var i = 0; i < 81; i++) {
-          restored.setCellValue(i ~/ 9, i % 9, int.parse(cells[i]));
+          final cell = restored.getCell(i ~/ 9, i % 9);
+          cell.setValue(int.parse(cells[i]));
+          if (validMarks) cell.setMark(int.parse(marks[i]));
         }
         if (restored.isSolved()) throw const FormatException('Finished puzzle');
         currentLevel = level;
@@ -81,6 +87,7 @@ class SudokuController extends ChangeNotifier {
         elapsedSeconds = seconds;
         _usedContinue = continued;
         hintMode = hint;
+        markMode = data['markMode'] == true;
         startTimer();
         notifyListeners();
         return;
@@ -108,6 +115,11 @@ class SudokuController extends ChangeNotifier {
             .expand((row) => row)
             .map((cell) => cell.userValue)
             .join(),
+        'marks': board.cells
+            .expand((row) => row)
+            .map((cell) => cell.mark)
+            .join(),
+        'markMode': markMode,
         'seconds': elapsedSeconds,
         'hearts': hearts,
         'mistakes': player.totalMistakes,
@@ -137,8 +149,19 @@ class SudokuController extends ChangeNotifier {
   int? selectedNumber;
   int? selectedRow;
   int? selectedCol;
+  bool markMode = false;
   bool hintMode = false;
   String? hintError; // Error message for hint mode
+
+  SudokuCell? get selectedCell {
+    final row = selectedRow, col = selectedCol;
+    return row == null || col == null ? null : board.getCell(row, col);
+  }
+
+  // A clue can be inspected, and a filled answer can be inspected in Mark
+  // mode. Neither should consume the next digit chosen on the keypad.
+  bool _canEnter(SudokuCell cell) =>
+      !cell.isInitial && (!markMode || cell.userValue == 0);
 
   /// Initialize game
   void initGame({required String difficulty, int? startLevel}) {
@@ -146,6 +169,7 @@ class SudokuController extends ChangeNotifier {
     final levelNum = (startLevel ?? 1).clamp(1, 100);
     started = true;
     selectedNumber = selectedRow = selectedCol = null;
+    markMode = false;
     hintMode = false;
     hintError = null;
     currentLevel = SudokuLevelData.getLevel(difficulty, levelNum);
@@ -210,13 +234,27 @@ class SudokuController extends ChangeNotifier {
     startTimer();
   }
 
-  /// Set cell value
+  void toggleMarkMode() {
+    if (gameOver || levelComplete || hintMode) return;
+    markMode = !markMode;
+    _saveRound();
+    notifyListeners();
+  }
+
+  /// Both cell-first and number-first input use the current entry mode.
   void setCellValue(int row, int col, int value) {
-    if (gameOver || levelComplete) return;
+    if (gameOver || levelComplete || hintMode) return;
 
     final cell = board.getCell(row, col);
 
-    if (cell.isInitial) return;
+    if (!_canEnter(cell)) return;
+    if (markMode) {
+      cell.setMark(cell.mark == value ? 0 : value);
+      _saveRound();
+      notifyListeners();
+      return;
+    }
+
     // Check if it's valid
     final isCorrect = value == board.solution[row][col];
 
@@ -248,11 +286,8 @@ class SudokuController extends ChangeNotifier {
   /// Toggle hint mode - player needs to select a cell to reveal
   void toggleHintMode() {
     hintMode = !hintMode;
-    if (!hintMode) {
-      selectedRow = null;
-      selectedCol = null;
-      hintError = null;
-    }
+    selectedNumber = selectedRow = selectedCol = null;
+    hintError = null;
     _saveRound();
     notifyListeners();
   }
@@ -352,23 +387,21 @@ class SudokuController extends ChangeNotifier {
 
   /// Select a number on the number pad
   void selectNumber(int number) {
-    if (selectedNumber == number) {
-      selectedNumber = null; // Deselect if clicking same number
-    } else {
-      selectedNumber = number;
-      // If a cell is already selected, place the number immediately
-      if (selectedRow != null && selectedCol != null) {
-        setCellValue(selectedRow!, selectedCol!, number);
-        selectedNumber = null;
-        selectedRow = null;
-        selectedCol = null;
-      }
+    if (gameOver || hintMode) return;
+    final cell = selectedCell;
+    selectedRow = selectedCol = null;
+    if (cell != null && _canEnter(cell)) {
+      selectedNumber = null;
+      setCellValue(cell.row, cell.col, number);
+      return;
     }
+    selectedNumber = selectedNumber == number ? null : number;
     notifyListeners();
   }
 
   /// Select a cell
   void selectCell(int row, int col) {
+    if (gameOver) return;
     // If in hint mode, apply hint to selected cell
     if (hintMode) {
       selectedRow = row;
@@ -377,17 +410,19 @@ class SudokuController extends ChangeNotifier {
       return;
     }
 
-    if (isInitialCell(row, col) || gameOver) return;
-    if (selectedNumber != null) {
-      setCellValue(row, col, selectedNumber!);
+    hintError = null;
+    final number = selectedNumber;
+    if (number != null && _canEnter(board.getCell(row, col))) {
       selectedNumber = selectedRow = selectedCol = null;
-    } else if (selectedRow == row && selectedCol == col) {
+      setCellValue(row, col, number);
+      return;
+    }
+    if (selectedRow == row && selectedCol == col) {
       selectedRow = selectedCol = null;
     } else {
       selectedRow = row;
       selectedCol = col;
     }
-    hintError = null;
     notifyListeners();
   }
 

@@ -72,11 +72,19 @@ const gameGuides = <String, GameGuide>{
     [
       (
         'Enter a digit',
-        'Choose Easy, Medium or Hard to open your saved level. The shaded starting clues are fixed. Tap an empty square, then a number on the keypad. You can also select the number first. Select an editable cell and use the backspace key to erase it.',
+        'Choose Easy, Medium, Hard or Extreme to open your saved level. The shaded starting clues are fixed. Tap an empty square, then a number on the keypad. You can also select the number first. Select an editable cell and use the backspace key to erase it.',
+      ),
+      (
+        'Mark a possible digit',
+        'Tap Mark to turn on the checkmark. Enter a digit in an empty square to put it in the top-right corner. A mark costs no hearts. Enter another digit to replace it, or enter the same digit again to erase it. Tap Mark again to return to normal entry. An answer or a hint replaces the mark.',
       ),
       (
         'Narrow the choices',
-        'Start with a nearly full row. List its missing digits, then check which of them already appear in the column or the 3 × 3 box of your chosen square. If just one survives, enter it.',
+        'Tap a square to lightly shade its row and column. If it contains a digit, the other copies of that digit turn light blue, including pencil marks. Tap the same square again to clear the highlights. Use the row, column and 3 × 3 box to rule out digits for an empty square.',
+      ),
+      (
+        'Solve an Extreme puzzle',
+        'Extreme starts with 22 to 24 clues. When no single digit stands out, look for pairs or triples that reserve a set of digits for specific cells. The example below shows how a pair can reveal another answer. Every level has a logical solution.',
       ),
       (
         'Use hearts and hints',
@@ -84,7 +92,7 @@ const gameGuides = <String, GameGuide>{
       ),
       (
         'Resume a puzzle',
-        'Each difficulty saves one unfinished puzzle on this device. Choose that difficulty again to resume with the same entries, hearts, mistakes and time. Restart clears the current attempt.',
+        'Each difficulty saves one unfinished puzzle on this device. Choose that difficulty again to resume with the same entries, marks, hearts, mistakes and time. Restart clears the current attempt.',
       ),
     ],
     [
@@ -96,6 +104,13 @@ const gameGuides = <String, GameGuide>{
           ['1', '9', '8'],
         ],
         'This 3 × 3 box already contains every digit except 7. Its center must be 7.',
+      ),
+      BoardExample(
+        'Extreme • Spot a pair',
+        [
+          ['2,7', '2,7,9', '2,7'],
+        ],
+        'These are the possible digits for three empty cells in one row. The two outer cells must take 2 and 7 in some order. That leaves only 9 for the middle cell.',
       ),
     ],
   ),
@@ -133,8 +148,12 @@ const gameGuides = <String, GameGuide>{
         'White moves first. Tap one of your pieces to see legal destinations, then tap a marked square. Move onto an opposing piece to capture it. Choose a friend or a computer opponent. Against the computer you can choose your side.',
       ),
       (
+        'Choose a bot',
+        'Easy gives beginners room to experiment. Medium looks for your immediate reply. Hard calculates combinations and plans endgames. Extreme searches deeper and may think for a few seconds. All four bots play offline.',
+      ),
+      (
         'Resume a match',
-        'Unfinished matches are saved on this device. Choose a match under Resume match, or select the same mode, difficulty and side. Use Restart on the board to start over.',
+        'Tap Resume Game to choose a match saved on this device. You can also select the same mode, difficulty and side, then tap Continue Match. Use Restart on the board to start over.',
       ),
       (
         'Learn the pieces',
@@ -154,7 +173,7 @@ const gameGuides = <String, GameGuide>{
       ),
       (
         'Get help against the bot',
-        'On your turn, tap Hint and choose Watch ad to highlight a suggested move. After a loss or draw, Watch ad to continue rewinds two moves from each side once per match.',
+        'On your turn, tap Hint to highlight a suggested move. Extreme uses its deeper search for hints too. After a loss or draw, you can rewind two moves from each side once per match. Each reward requires an internet connection and your choice of watching an ad or spending 5 coins.',
       ),
     ],
     [

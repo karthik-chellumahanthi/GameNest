@@ -507,7 +507,7 @@ void main() {
     });
 
     testWidgets(
-      'GameModeScreen exposes Chess Friend, 3 Bot difficulties, and Play As color below Start',
+      'Chess setup offers Friend, four Bot difficulties and Play As below Start',
       (tester) async {
         const chessGame = GameModel(
           id: 'chess',
@@ -533,6 +533,7 @@ void main() {
         expect(find.text('Easy'), findsOneWidget);
         expect(find.text('Medium'), findsOneWidget);
         expect(find.text('Hard'), findsOneWidget);
+        expect(find.text('Extreme'), findsOneWidget);
 
         await tester.ensureVisible(find.text('Black'));
         expect(find.text('Play As'), findsOneWidget);

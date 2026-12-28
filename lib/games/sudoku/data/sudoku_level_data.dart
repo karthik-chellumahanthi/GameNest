@@ -1,5 +1,7 @@
 import 'dart:math';
+
 import '../models/sudoku_models.dart';
+import 'extreme_puzzles.dart';
 
 /// Sudoku puzzle data repository with 100 levels per difficulty
 class SudokuLevelData {
@@ -8,6 +10,17 @@ class SudokuLevelData {
   static SudokuLevel getLevel(String difficulty, int levelNumber) {
     RangeError.checkValueInInterval(levelNumber, 1, 100, 'levelNumber');
     return _cache.putIfAbsent((difficulty, levelNumber), () {
+      // These levels were graded offline. Never search for a sparse puzzle
+      // on the UI thread, or change the seeds of the three existing modes.
+      if (difficulty == 'Extreme') {
+        final (puzzle, solution) = extremePuzzles[levelNumber - 1];
+        return SudokuLevel(
+          levelNumber: levelNumber,
+          difficulty: difficulty,
+          puzzle: _decode(puzzle),
+          solution: _decode(solution),
+        );
+      }
       final (seed, solutionOffset, maskOffset, blanks) = switch (difficulty) {
         'Hard' => (99999, 20000, 200, 55),
         'Medium' => (54321, 10000, 100, 45),
@@ -41,6 +54,11 @@ class SudokuLevelData {
       }
     });
   }
+
+  static List<List<int>> _decode(String grid) => [
+    for (var start = 0; start < 81; start += 9)
+      [for (var i = start; i < start + 9; i++) int.parse(grid[i])],
+  ];
 
   // Search the most constrained cell first and stop at the second solution.
   static int _solutions(List<List<int>> board) {

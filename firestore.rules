@@ -18,12 +18,27 @@ service cloud.firestore {
     //     `recoverAccount`).
     //   - Global policy config (`appConfig/passPolicy`) is managed via Firebase
     //     Console / Admin SDK and readable only by authenticated clients.
+    //   - Public broadcast announcements (`announcements/{announcementId}`) are
+    //     managed via Firebase Console / Admin SDK and publicly readable
+    //     (including unauthenticated guests) only when `active == true`.
     //
     // Collection: appConfig
     // Document ID: passPolicy (exact path: /appConfig/passPolicy)
     // Fields:
     //   - includeCurrentAndFutureByDefault: bool (required) - Whether passes cover new games by default
     //   - excludedGameIds: list<string> (required, max 500 items, <= 64 chars each) - Excluded game IDs
+    //
+    // Collection: announcements
+    // Document ID: {announcementId}
+    // Client queries: .where('active', isEqualTo: true).orderBy('createdAt', descending: true).limit(30)
+    // Access: Public read (including guests) only when `active == true`; no client writes
+    // Fields:
+    //   - title: string (required, 1..120 chars) - Notification title
+    //   - body: string (required, 1..1000 chars) - Notification message body
+    //   - createdAt: timestamp (required) - Publish timestamp used for descending ordering
+    //   - active: bool (required) - Must be true for clients to read (false hides drafts)
+    //   - route: string | null (optional/nullable, 1..128 chars; e.g. "/store", "/profile", "/sudoku")
+    //   - actionLabel: string | null (optional/nullable, 1..40 chars) - Optional CTA button label
     //
     // Collection: users
     // Document ID: {uid} (must match Firebase Auth UID)
@@ -259,6 +274,25 @@ service cloud.firestore {
         isValidStringList(data.excludedGameIds, 500);
     }
 
+    function isValidAnnouncement(data) {
+      return data is map &&
+        data.keys().hasAll(['title', 'body', 'createdAt', 'active']) &&
+        data.keys().hasOnly([
+          'title',
+          'body',
+          'createdAt',
+          'active',
+          'route',
+          'actionLabel'
+        ]) &&
+        isNonEmptyString(data.title, 120) &&
+        isNonEmptyString(data.body, 1000) &&
+        data.createdAt is timestamp &&
+        data.active is bool &&
+        hasValidOptionalNullableString(data, 'route', 1, 128) &&
+        hasValidOptionalNullableString(data, 'actionLabel', 1, 40);
+    }
+
     function isValidWallet(wallet) {
       return wallet is map &&
         wallet.keys().hasAll([
@@ -406,6 +440,15 @@ service cloud.firestore {
     // Global pass policy configuration (Firebase Console / Admin SDK managed only)
     match /appConfig/passPolicy {
       allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    // Public read-only in-app broadcast announcements (Firebase Console / Admin SDK managed only).
+    // Supports client query:
+    //   .where('active', isEqualTo: true).orderBy('createdAt', descending: true).limit(30)
+    // Unpublished/draft documents (`active != true` or missing `active`) are never readable by clients.
+    match /announcements/{announcementId} {
+      allow read: if resource.data.active == true;
       allow write: if false;
     }
 

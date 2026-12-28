@@ -1,67 +1,129 @@
+import 'dart:isolate';
 import 'dart:math';
-
-import 'package:flutter/foundation.dart';
+import 'dart:typed_data';
 
 import '../../models/game_model.dart';
 import 'chess_engine.dart';
 import 'chess_models.dart';
 
-class _BotSearchRequest {
-  final ChessEngine engine;
-  final GameDifficulty difficulty;
-  final int seed;
-
-  const _BotSearchRequest(this.engine, this.difficulty, this.seed);
-}
-
-ChessMove? _runBotSearch(_BotSearchRequest req) {
-  return ChessBot(
-    random: Random(req.seed),
-  ).chooseMove(req.engine, req.difficulty);
-}
+part 'chess_evaluation.dart';
+part 'chess_openings.dart';
+part 'chess_search.dart';
+part 'search_position.dart';
 
 class ChessBot {
   ChessBot({Random? random}) : _random = random ?? Random();
-
   final Random _random;
+  _Table? _table;
+  int lastDepth = 0, lastNodes = 0;
+  static const _mateScore = 1000000;
 
-  static const int _mateScore = 1000000;
-
-  /// Runs bot search in a background isolate so the UI remains responsive.
   static Future<ChessMove?> chooseMoveAsync(
     ChessEngine engine,
     GameDifficulty difficulty, {
     int? seed,
   }) {
-    return compute(
-      _runBotSearch,
-      _BotSearchRequest(
-        engine.clone(),
-        difficulty,
-        seed ?? Random().nextInt(1 << 30),
-      ),
+    final snapshot = engine.clone();
+    return Isolate.run(
+      () => ChessBot(random: Random(seed)).chooseMove(snapshot, difficulty),
     );
   }
 
-  /// Synchronous move selection for [difficulty].
-  ChessMove? chooseMove(ChessEngine engine, GameDifficulty difficulty) {
+  ChessMove? chooseMove(
+    ChessEngine engine,
+    GameDifficulty difficulty, {
+    Duration? budget,
+    bool useBook = true,
+  }) {
+    lastDepth = lastNodes = 0;
+    if (engine.status.isGameOver) return null;
     final legalMoves = engine.allLegalMoves();
     if (legalMoves.isEmpty) return null;
-
-    switch (difficulty) {
-      case GameDifficulty.easy:
-        return _chooseEasyMove(engine, legalMoves);
-      case GameDifficulty.medium:
-        return _searchBestMove(engine, legalMoves, depth: 2, jitter: 8);
-      case GameDifficulty.hard:
-        return _searchBestMove(
-          engine,
-          legalMoves,
-          depth: 3,
-          jitter: 0,
-          quiesce: true,
-        );
+    if (legalMoves.length == 1) return legalMoves.first;
+    if (difficulty == GameDifficulty.easy) {
+      return _chooseEasyMove(engine, legalMoves);
     }
+    if (difficulty == GameDifficulty.medium) return _medium(engine, legalMoves);
+
+    final extreme = difficulty == GameDifficulty.extreme;
+    if (useBook && engine.fullMoveNumber <= (extreme ? 6 : 2)) {
+      final key = engine.positionKey;
+      final choices = _book[key];
+      if (choices != null && (engine.positionCounts[key] ?? 0) < 2) {
+        final options = legalMoves
+            .where((m) => choices.contains(_encode(m)))
+            .toList();
+        if (options.isNotEmpty) return options[_random.nextInt(options.length)];
+      }
+    }
+    final position = _Position(engine);
+    final requested = budget ?? Duration(milliseconds: extreme ? 2300 : 800);
+    final search = _Search(
+      position,
+      extreme ? (_table ??= _Table()) : null,
+      requested > const Duration(seconds: 5)
+          ? const Duration(seconds: 5)
+          : requested,
+      extreme ? 24 : (position.pieces <= 10 ? 4 : 3),
+    );
+    final best = search.find(legalMoves);
+    lastDepth = search.depthReached;
+    lastNodes = search.nodes;
+    return legalMoves.firstWhere((m) => _encode(m) == best);
+  }
+
+  // Evaluate every reply exactly. Randomness must not raise a pruning
+  // bound and make an unexamined move appear stronger than it is.
+  ChessMove _medium(ChessEngine game, List<ChessMove> moves) {
+    var best = -2 * _mateScore;
+    var choice = moves.first;
+    for (final move in moves) {
+      final after = game.clone()..applyMoveFast(move);
+      final replies = after.allLegalMoves();
+      if (replies.isEmpty && after.isInCheck(after.turn)) return move;
+      var score = 0;
+      if (replies.isNotEmpty && after.halfMoveClock < 100) {
+        score = _mateScore;
+        for (final reply in replies) {
+          final finalBoard = after.clone()..applyMoveFast(reply);
+          final loss =
+              finalBoard.isInCheck(game.turn) &&
+              finalBoard.allLegalMoves().isEmpty;
+          score = min(
+            score,
+            loss ? -_mateScore : _evaluateFor(finalBoard, game.turn),
+          );
+        }
+        if (score.abs() < _mateScore) score += _random.nextInt(17) - 8;
+      }
+      if (score > best) {
+        best = score;
+        choice = move;
+      }
+    }
+    return choice;
+  }
+
+  /// Legal leaf count for checking the fast board against known perft positions.
+  static int countSearchPositions(ChessEngine game, int depth) {
+    RangeError.checkValueInInterval(depth, 0, _maxPly - 1);
+    final p = _Position(game);
+    int visit(int remaining) {
+      if (remaining == 0) return 1;
+      final start = p.hash;
+      var total = 0;
+      final moves = <int>[];
+      p.generate(moves);
+      for (final m in moves) {
+        p.make(m);
+        if (!p.checked(-p.side)) total += visit(remaining - 1);
+        p.unmake(m);
+        assert(start == p.hash);
+      }
+      return total;
+    }
+
+    return visit(depth);
   }
 
   ChessMove _chooseEasyMove(ChessEngine engine, List<ChessMove> moves) {
@@ -83,164 +145,6 @@ class ChessBot {
     // Pick randomly among top 3 candidates when available.
     final poolSize = min(3, scored.length);
     return scored[_random.nextInt(poolSize)].$1;
-  }
-
-  ChessMove _searchBestMove(
-    ChessEngine engine,
-    List<ChessMove> legalMoves, {
-    required int depth,
-    required int jitter,
-    bool quiesce = false,
-  }) {
-    final aiColor = engine.turn;
-    final ordered = _orderMoves(engine, legalMoves);
-
-    ChessMove bestMove = ordered.first;
-    int bestScore = -_mateScore * 2;
-    int alpha = -_mateScore * 2;
-    final int beta = _mateScore * 2;
-
-    for (final move in ordered) {
-      final sim = engine.clone()..applyMoveFast(move);
-      var score = -_alphaBeta(
-        sim,
-        depth - 1,
-        -beta,
-        -alpha,
-        sim.turn,
-        aiColor,
-        quiesce: quiesce,
-      );
-      if (jitter > 0 && score.abs() < _mateScore ~/ 2) {
-        score += _random.nextInt(jitter * 2 + 1) - jitter;
-      }
-      if (score > bestScore) {
-        bestScore = score;
-        bestMove = move;
-      }
-      if (score > alpha) {
-        alpha = score;
-      }
-    }
-
-    return bestMove;
-  }
-
-  int _alphaBeta(
-    ChessEngine engine,
-    int depth,
-    int alpha,
-    int beta,
-    PieceColor sideToMove,
-    PieceColor rootColor, {
-    required bool quiesce,
-  }) {
-    final legalMoves = engine.allLegalMoves(sideToMove);
-    if (legalMoves.isEmpty) {
-      if (engine.isInCheck(sideToMove)) {
-        // Prefer faster checkmates (larger depth remaining = earlier mate).
-        return -(_mateScore + depth * 100);
-      }
-      return 0; // Stalemate
-    }
-
-    if (engine.halfMoveClock >= 100) return 0;
-
-    if (depth <= 0) {
-      if (quiesce) {
-        return _quiescence(engine, alpha, beta, 2, legalMoves);
-      }
-      return _evaluateFor(engine, sideToMove);
-    }
-
-    final ordered = _orderMoves(engine, legalMoves);
-    var best = -_mateScore * 2;
-
-    for (final move in ordered) {
-      final sim = engine.clone()..applyMoveFast(move);
-      final score = -_alphaBeta(
-        sim,
-        depth - 1,
-        -beta,
-        -alpha,
-        sim.turn,
-        rootColor,
-        quiesce: quiesce,
-      );
-      if (score > best) best = score;
-      if (score > alpha) alpha = score;
-      if (alpha >= beta) break;
-    }
-
-    return best;
-  }
-
-  /// Extends tactical positions with captures, promotions and check evasions.
-  int _quiescence(
-    ChessEngine engine,
-    int alpha,
-    int beta,
-    int maxQDepth,
-    List<ChessMove> legalMoves,
-  ) {
-    final inCheck = engine.isInCheck(engine.turn);
-    if (legalMoves.isEmpty) return inCheck ? -_mateScore : 0;
-    if (engine.halfMoveClock >= 100) return 0;
-
-    final evaluation = _evaluateFor(engine, engine.turn);
-    if (maxQDepth <= 0) return evaluation;
-    if (!inCheck) {
-      // A player in check has to make a legal reply.
-      if (evaluation >= beta) return beta;
-      if (alpha < evaluation) alpha = evaluation;
-    }
-
-    final replies = inCheck
-        ? legalMoves
-        : legalMoves
-              .where(
-                (move) => move.capturedPiece != null || move.promotion != null,
-              )
-              .toList();
-    final ordered = _orderMoves(engine, replies);
-    for (final move in ordered) {
-      final sim = engine.clone()..applyMoveFast(move);
-      final score = -_quiescence(
-        sim,
-        -beta,
-        -alpha,
-        maxQDepth - 1,
-        sim.allLegalMoves(),
-      );
-      if (score >= beta) return beta;
-      if (score > alpha) alpha = score;
-    }
-    return alpha;
-  }
-
-  List<ChessMove> _orderMoves(ChessEngine engine, List<ChessMove> moves) {
-    final copy = List<ChessMove>.from(moves);
-    copy.sort(
-      (a, b) => _movePriority(engine, b).compareTo(_movePriority(engine, a)),
-    );
-    return copy;
-  }
-
-  int _movePriority(ChessEngine engine, ChessMove move) {
-    var score = 0;
-    final attacker = engine.pieceAt(move.from);
-    if (move.capturedPiece != null) {
-      // MVV-LVA: prefer capturing valuable pieces with cheap attackers.
-      score +=
-          10 * move.capturedPiece!.type.value - (attacker?.type.value ?? 0);
-    }
-    if (move.promotion != null) {
-      score += move.promotion!.value;
-    }
-    if (move.isCastleKingSide || move.isCastleQueenSide) {
-      score += 60;
-    }
-    return score;
   }
 
   int _evaluateFor(ChessEngine engine, PieceColor perspective) {

@@ -42,6 +42,11 @@ class ChessEngine {
 
   int get moveCount => _history.length;
 
+  /// Includes the live position, so a bot can recognize a draw after resume.
+  Map<String, int> get positionCounts => Map.unmodifiable(_positionCounts);
+
+  String get positionKey => _computePositionKey();
+
   // Snapshots hold the position *before* each move. Replaying this sequence
   // rebuilds castling, captures, en passant, repetition counts and Undo.
   Iterable<ChessMove> get moveHistory sync* {
@@ -694,11 +699,26 @@ class ChessEngine {
         }
       }
     }
-    buf.write('|${turn.name}|${castling.encode()}|${enPassantTarget?.algebraic ?? '-'}');
+    // An unusable en passant target does not distinguish repeated positions.
+    final ep = enPassantTarget;
+    var target = '-';
+    if (ep != null) {
+      for (final offset in const [-1, 1]) {
+        final from = BoardPos(
+          ep.row + (turn == PieceColor.white ? 1 : -1),
+          ep.col + offset,
+        );
+        if (pieceAt(from)?.type == PieceType.pawn &&
+            legalMovesFor(from).any((m) => m.isEnPassant)) {
+          target = ep.algebraic;
+          break;
+        }
+      }
+    }
+    buf.write('|${turn.name}|${castling.encode()}|$target');
     return buf.toString();
   }
 
   static List<List<ChessPiece?>> _copyBoard(List<List<ChessPiece?>> src) =>
       List.generate(8, (r) => List<ChessPiece?>.from(src[r]));
 }
-

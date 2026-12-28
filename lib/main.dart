@@ -9,10 +9,13 @@ import 'firebase_options.dart';
 import 'services/account_service.dart';
 import 'services/ad_service.dart';
 import 'services/billing_service.dart';
+import 'services/game_manager.dart';
 import 'services/messaging_service.dart';
 import 'services/remote_config_service.dart';
+import 'screens/game_mode_screen.dart';
 import 'screens/home_screen.dart';
 import 'widgets/remote_config_gate.dart';
+import 'games/emoji_pop/emoji_pop_game.dart';
 import 'games/memory/screens/memory_game_screen.dart';
 import 'games/chess/chess_game_screen.dart';
 import 'games/sudoku/screens/sudoku_screens.dart';
@@ -66,14 +69,32 @@ class GameNestApp extends StatelessWidget {
       onGenerateRoute: (settings) {
         switch (settings.name) {
           case '/memory':
-            final gameMode = settings.arguments as GameModeModel;
+            final args = settings.arguments;
+            if (args is GameModeModel) {
+              return MaterialPageRoute(
+                builder: (context) => MemoryGameScreen(gameMode: args),
+              );
+            }
             return MaterialPageRoute(
-              builder: (context) => MemoryGameScreen(gameMode: gameMode),
+              builder: (context) => GameModeScreen(
+                game: GameManager().getGameById('memory')!,
+              ),
             );
           case '/chess':
-            final gameMode = settings.arguments as GameModeModel;
+            final args = settings.arguments;
+            if (args is GameModeModel) {
+              return MaterialPageRoute(
+                builder: (context) => ChessGameScreen(gameMode: args),
+              );
+            }
             return MaterialPageRoute(
-              builder: (context) => ChessGameScreen(gameMode: gameMode),
+              builder: (context) => GameModeScreen(
+                game: GameManager().getGameById('chess')!,
+              ),
+            );
+          case '/emoji_pop':
+            return MaterialPageRoute(
+              builder: (context) => EmojiPopGame(),
             );
           case '/sudoku':
             return MaterialPageRoute(

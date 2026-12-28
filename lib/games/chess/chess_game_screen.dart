@@ -9,7 +9,7 @@ import '../../core/widgets/game_lifecycle.dart';
 
 import '../../models/game_model.dart';
 import 'chess_board.dart';
-import 'chess_bot.dart';
+import 'chess_worker.dart';
 import 'chess_engine.dart';
 import 'chess_models.dart';
 import 'chess_piece_painter.dart';
@@ -45,6 +45,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
   int _hintGeneration = 0;
   bool _flipped = false;
   bool _botThinking = false;
+  final _worker = ChessWorker();
   final _delay = GameDelay();
   int _gameGeneration = 0;
   bool _dialogOpen = false;
@@ -78,11 +79,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
       _engine.moveCount >= 4 &&
       !_usedAdContinue;
 
-  String get _difficultyLabel => switch (_difficulty) {
-    GameDifficulty.easy => 'Easy',
-    GameDifficulty.medium => 'Medium',
-    GameDifficulty.hard => 'Hard',
-  };
+  String get _difficultyLabel => _difficulty.label;
 
   @override
   void initState() {
@@ -111,7 +108,8 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
     if (_isBotsTurn) _playBotTurn();
   }
 
-  ChessSave get _match => ChessSave(_engine, _flipped, _usedAdContinue, _hintMove);
+  ChessSave get _match =>
+      ChessSave(_engine, _flipped, _usedAdContinue, _hintMove);
 
   void _saveMatch() {
     final prefs = _prefs;
@@ -121,13 +119,41 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
 
   @override
   void dispose() {
+    _worker.stop();
     _delay.cancel();
     super.dispose();
   }
 
+  void _pauseSearch() {
+    _delay.pause();
+    _worker.stop();
+    _cancelSearch();
+  }
+
+  void _cancelSearch() {
+    _worker.cancelPending();
+    if (_botThinking) {
+      _gameGeneration++;
+      _delay.cancel();
+      setState(() => _botThinking = false);
+    }
+    if (_hintLoading) {
+      _hintGeneration++;
+      setState(() => _hintLoading = false);
+    }
+  }
+
+  void _resumeSearch() {
+    _delay.resume();
+    if (_prefs != null && _isBotsTurn) _playBotTurn();
+  }
+
   void _onSquareTap(BoardPos pos) {
     if (_prefs == null) return;
-    if (_hintPromptOpen || _botThinking || _isBotsTurn || _engine.status.isGameOver) {
+    if (_hintPromptOpen ||
+        _botThinking ||
+        _isBotsTurn ||
+        _engine.status.isGameOver) {
       return;
     }
 
@@ -231,15 +257,22 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
     setState(() => _hintLoading = true);
 
     try {
-      final picker = widget.botMovePicker ?? ChessBot.chooseMoveAsync;
-      final move = await picker(_engine, GameDifficulty.hard);
+      final picker = widget.botMovePicker ?? _worker.choose;
+      final move = await picker(
+        _engine,
+        _difficulty == GameDifficulty.extreme
+            ? GameDifficulty.extreme
+            : GameDifficulty.hard,
+      );
       if (!mounted ||
           request != _hintGeneration ||
           _delay.paused ||
           ModalRoute.of(context)?.isCurrent != true) {
         return;
       }
-      final legalMoves = move == null ? const <ChessMove>[] : _engine.legalMovesFor(move.from);
+      final legalMoves = move == null
+          ? const <ChessMove>[]
+          : _engine.legalMovesFor(move.from);
       if (move == null || !legalMoves.contains(move)) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('No hint available for this position.')),
@@ -282,6 +315,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
   }
 
   void _clearHint() {
+    if (_hintLoading) _worker.cancelPending();
     _hintGeneration++;
     _hintMove = null;
     _hintPromptOpen = false;
@@ -310,7 +344,13 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
   }
 
   Future<void> _playBotTurn() async {
-    if (!mounted || _botThinking || !_isBotsTurn) return;
+    if (!mounted ||
+        _dialogOpen ||
+        _delay.paused ||
+        _botThinking ||
+        !_isBotsTurn) {
+      return;
+    }
 
     final gen = _gameGeneration;
     setState(() => _botThinking = true);
@@ -318,14 +358,25 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
     if (!await _delay.wait(const Duration(milliseconds: 220))) return;
     if (!mounted || gen != _gameGeneration) return;
 
-    final picker = widget.botMovePicker ?? ChessBot.chooseMoveAsync;
-    final botMove = await picker(_engine, _difficulty);
-    if (!mounted || gen != _gameGeneration) return;
-
-    if (_delay.paused && !await _delay.wait(Duration.zero)) return;
-    if (!mounted || gen != _gameGeneration) return;
+    final picker = widget.botMovePicker ?? _worker.choose;
+    ChessMove? candidate;
+    try {
+      candidate = await picker(_engine, _difficulty);
+    } catch (_) {
+      if (gen == _gameGeneration) _worker.stop();
+    }
+    if (!mounted || gen != _gameGeneration || _delay.paused || !_isBotsTurn) {
+      return;
+    }
     _botThinking = false;
-    if (botMove != null) {
+    // Use the live engine's move, including capture, castling and EP flags.
+    // A failed worker must never strand the match on the bot's turn.
+    final legal = _engine.allLegalMoves();
+    if (legal.isNotEmpty) {
+      final botMove = legal.firstWhere(
+        (m) => m == candidate,
+        orElse: () => legal.first,
+      );
       _engine.makeMove(botMove);
       _saveMatch();
     }
@@ -366,6 +417,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
   }
 
   void _restartGame() {
+    _worker.stop();
     _delay.cancel();
     _gameGeneration++;
     _botThinking = false;
@@ -391,6 +443,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
       return;
     }
     _dialogOpen = true;
+    _cancelSearch();
     final confirmed = await showGameplayDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -411,8 +464,11 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
       ),
     );
     _dialogOpen = false;
-    if (confirmed == true && mounted) {
+    if (!mounted) return;
+    if (confirmed == true) {
       _restartGame();
+    } else if (_isBotsTurn) {
+      _playBotTurn();
     }
   }
 
@@ -447,7 +503,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
         return;
       }
       await showGameplayDialog<void>(
-      barrierDismissible: false,
+        barrierDismissible: false,
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: Text(title),
@@ -557,8 +613,8 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
       exitMessage: _match.hasProgress
           ? 'Your match is saved on this device. Resume it from Chess setup.'
           : 'Leave this chess match?',
-      onPause: _delay.pause,
-      onResume: _delay.resume,
+      onPause: _pauseSearch,
+      onResume: _resumeSearch,
       child: Scaffold(
         bottomNavigationBar: const GameplayBannerSpace(gameId: 'chess'),
         appBar: AppBar(
@@ -572,11 +628,14 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
           ),
           actions: [
             if (_engine.status.isGameOver)
-              IconButton(tooltip: 'Show result', icon: const Icon(Icons.emoji_events_outlined),
+              IconButton(
+                tooltip: 'Show result',
+                icon: const Icon(Icons.emoji_events_outlined),
                 onPressed: () {
                   _gameOverDialogShown = false;
                   _maybeShowGameOverDialog();
-                }),
+                },
+              ),
             IconButton(
               tooltip: 'Flip board',
               icon: const Icon(Icons.swap_vert),
@@ -799,13 +858,13 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
           const SizedBox(width: 8),
           Flexible(
             child: Text(
-            _playerName(color),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontWeight: isActive ? FontWeight.bold : FontWeight.w500,
-              fontSize: 13.5,
-            ),
+              _playerName(color),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontWeight: isActive ? FontWeight.bold : FontWeight.w500,
+                fontSize: 13.5,
+              ),
             ),
           ),
           if (advantage > 0) ...[

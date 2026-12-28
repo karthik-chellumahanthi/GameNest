@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import '../services/announcements_service.dart';
 import '../services/coin_wallet.dart';
 import '../core/widgets/game_card.dart';
 import '../services/game_manager.dart';
@@ -6,6 +9,7 @@ import '../models/game_model.dart';
 import '../games/emoji_pop/emoji_pop_game.dart';
 import '../games/ludo/player_setup_screen.dart';
 import 'game_mode_screen.dart';
+import 'notifications_screen.dart';
 import 'profile_screen.dart';
 import 'store_screen.dart';
 
@@ -28,6 +32,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     CoinWallet.instance.load();
+    unawaited(AnnouncementsService.instance.initialize());
   }
 
   void closeSearch() => setState(() {
@@ -125,13 +130,48 @@ class _HomeScreenState extends State<HomeScreen> {
           actions: [
             IconButton(
               tooltip: searching ? 'Close search' : 'Search games',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
               icon: Icon(searching ? Icons.close : Icons.search),
               onPressed: searching
                   ? closeSearch
                   : () => setState(() => searching = true),
             ),
+            ValueListenableBuilder<AnnouncementsSnapshot>(
+              valueListenable: AnnouncementsService.instance.state,
+              builder: (context, announcements, _) {
+                final unread = announcements.unreadCount;
+                return IconButton(
+                  tooltip: unread > 0
+                      ? 'Notifications ($unread unread)'
+                      : 'Notifications',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                  icon: Badge.count(
+                    count: unread,
+                    isLabelVisible: unread > 0,
+                    backgroundColor: const Color(0xFFFF5252),
+                    child: Icon(
+                      unread > 0
+                          ? Icons.notifications_active_outlined
+                          : Icons.notifications_none_rounded,
+                    ),
+                  ),
+                  onPressed: () {
+                    FocusScope.of(context).unfocus();
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const NotificationsScreen(),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
             IconButton(
               tooltip: 'Profile',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
               icon: const Icon(Icons.account_circle_outlined),
               onPressed: () {
                 FocusScope.of(context).unfocus();
@@ -142,7 +182,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 );
               },
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 4),
           ],
           elevation: 0,
         ),

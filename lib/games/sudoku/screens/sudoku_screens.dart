@@ -18,6 +18,13 @@ class SudokuDifficultyScreen extends StatefulWidget {
 }
 
 class _SudokuDifficultyState extends State<SudokuDifficultyScreen> {
+  static const _difficulties = [
+    ('Easy', '35 empty cells\nEasier puzzles', Colors.green),
+    ('Medium', '45 empty cells\nBalanced puzzles', Colors.orange),
+    ('Hard', '55 empty cells\nChallenging puzzles', Colors.red),
+    ('Extreme', '57–59 empty cells\nAdvanced logic puzzles', Colors.deepPurple),
+  ];
+
   SharedPreferences? _prefs;
 
   @override
@@ -48,40 +55,10 @@ class _SudokuDifficultyState extends State<SudokuDifficultyScreen> {
               centerTitle: true,
               elevation: 0,
             ),
-            body: Center(
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      'Select Difficulty',
-                      style: Theme.of(context).textTheme.headlineMedium
-                          ?.copyWith(fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 50),
-                    _DifficultyButton(
-                      label: 'Easy',
-                      description: _description('Easy', '35 empty cells\nEasier puzzles'),
-                      onPressed: () => _startGame(context, 'Easy'),
-                      color: Colors.green,
-                    ),
-                    const SizedBox(height: 20),
-                    _DifficultyButton(
-                      label: 'Medium',
-                      description: _description('Medium', '45 empty cells\nBalanced puzzles'),
-                      onPressed: () => _startGame(context, 'Medium'),
-                      color: Colors.orange,
-                    ),
-                    const SizedBox(height: 20),
-                    _DifficultyButton(
-                      label: 'Hard',
-                      description: _description('Hard', '55 empty cells\nChallenging puzzles'),
-                      onPressed: () => _startGame(context, 'Hard'),
-                      color: Colors.red,
-                    ),
-                  ],
-                ),
-              ),
+            body: SafeArea(
+              top: false,
+              minimum: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: LayoutBuilder(builder: _buildDifficultyMenu),
             ),
           );
         }
@@ -89,6 +66,66 @@ class _SudokuDifficultyState extends State<SudokuDifficultyScreen> {
         // Otherwise show the game screen
         return const SudokuGameScreenGame();
       },
+    );
+  }
+
+  Widget _buildDifficultyMenu(BuildContext context, BoxConstraints bounds) {
+    // Use the space left after the app bar and Android navigation insets.
+    final wide = bounds.maxWidth >= 400 && bounds.maxWidth > bounds.maxHeight;
+    final columns = wide ? 2 : 1;
+    final rows = _difficulties.length ~/ columns;
+    final gap = ((bounds.maxHeight / rows - 80) / 4).clamp(6.0, 16.0);
+
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: bounds.maxHeight * .16),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                'Select Difficulty',
+                style: Theme.of(context).textTheme.headlineMedium
+                    ?.copyWith(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+          SizedBox(height: gap * 1.5),
+          Flexible(
+            child: ConstrainedBox(
+              // Cap the cards at their usual size on taller screens.
+              constraints: BoxConstraints(
+                maxHeight: rows * 116.0 + (rows - 1) * gap,
+              ),
+              child: Column(
+                spacing: gap,
+                children: [
+                  for (var i = 0; i < _difficulties.length; i += columns)
+                    Expanded(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: gap,
+                        children: [
+                          for (final (label, description, color)
+                              in _difficulties.getRange(i, i + columns))
+                            Flexible(
+                              child: _DifficultyButton(
+                                label: label,
+                                description: _description(label, description),
+                                onPressed: () => _startGame(context, label),
+                                color: color,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -120,29 +157,39 @@ class _DifficultyButton extends StatelessWidget {
       onTap: onPressed,
       child: Container(
         width: 250,
-        padding: const EdgeInsets.all(20),
+        height: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.2),
           border: Border.all(color: color, width: 2),
           borderRadius: BorderRadius.circular(12),
         ),
-        child: Column(
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.bold,
-                color: color,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 28,
+                  height: 1.15,
+                  fontWeight: FontWeight.bold,
+                  color: color,
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              description,
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: Colors.grey[700]),
-            ),
-          ],
+              const SizedBox(height: 6),
+              Text(
+                description,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.3,
+                  color: Colors.grey[700],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

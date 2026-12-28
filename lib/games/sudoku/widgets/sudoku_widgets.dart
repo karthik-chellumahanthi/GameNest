@@ -10,8 +10,11 @@ class SudokuCellWidget extends StatelessWidget {
   final int row;
   final int col;
   final int value;
+  final int mark;
   final int initialValue;
   final bool isSelected;
+  final bool inSelectedLine;
+  final bool matchesDigit;
   final VoidCallback onTap;
 
   const SudokuCellWidget({
@@ -19,8 +22,11 @@ class SudokuCellWidget extends StatelessWidget {
     required this.row,
     required this.col,
     required this.value,
+    this.mark = 0,
     required this.initialValue,
     required this.isSelected,
+    this.inSelectedLine = false,
+    this.matchesDigit = false,
     required this.onTap,
   });
 
@@ -36,16 +42,39 @@ class SudokuCellWidget extends StatelessWidget {
           border: _getBorder(),
           color: _getCellColor(isInitial),
         ),
-        child: Center(
-          child: Text(
-            value == 0 ? '' : value.toString(),
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: _getTextColor(controller, row, col),
-            ),
-          ),
-        ),
+        child: value == 0 && mark != 0
+            ? Padding(
+                padding: const EdgeInsets.only(top: 1, right: 2),
+                child: FractionallySizedBox(
+                  alignment: Alignment.topRight,
+                  widthFactor: .5,
+                  heightFactor: .6,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.topRight,
+                    child: Text(
+                      '$mark',
+                      semanticsLabel: 'Marked $mark',
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.1,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.teal.shade800,
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            : Center(
+                child: Text(
+                  value == 0 ? '' : value.toString(),
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    color: _getTextColor(controller, row, col),
+                  ),
+                ),
+              ),
       ),
     );
   }
@@ -72,6 +101,14 @@ class SudokuCellWidget extends StatelessWidget {
   Color _getCellColor(bool isInitial) {
     if (isSelected) {
       return AppTheme.primaryColor.withValues(alpha: 0.3);
+    }
+    // Keep fixed clues slightly darker. A matching digit takes priority
+    // over the row and column tint, including when an entry is incorrect.
+    if (matchesDigit) {
+      return isInitial ? const Color(0xFFBEDCF7) : const Color(0xFFD6EBFF);
+    }
+    if (inSelectedLine) {
+      return isInitial ? const Color(0xFFD6CEEA) : const Color(0xFFF0EBFC);
     }
     return isInitial ? Colors.grey[300]! : Colors.white;
   }
@@ -100,6 +137,10 @@ class SudokuGridWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     return Consumer<SudokuController>(
       builder: (context, controller, _) {
+        final selected = controller.gameOver || controller.hintMode
+            ? null
+            : controller.selectedCell;
+        final digit = selected?.visibleDigit ?? 0;
         return Container(
           padding: EdgeInsets.all(16),
           child: AspectRatio(
@@ -108,16 +149,21 @@ class SudokuGridWidget extends StatelessWidget {
               children: List.generate(9, (row) {
                 return Expanded(
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: List.generate(9, (col) {
+                      final cell = controller.board.getCell(row, col);
                       return Expanded(
                         child: SudokuCellWidget(
                           row: row,
                           col: col,
-                          value: controller.getCellValue(row, col),
-                          initialValue: controller.getInitialValue(row, col),
-                          isSelected:
-                              controller.selectedRow == row &&
-                              controller.selectedCol == col,
+                          value: cell.userValue,
+                          mark: cell.mark,
+                          initialValue: cell.initialValue,
+                          isSelected: cell == selected,
+                          inSelectedLine:
+                              selected?.row == row || selected?.col == col,
+                          matchesDigit:
+                              digit != 0 && cell.visibleDigit == digit,
                           onTap: () => controller.selectCell(row, col),
                         ),
                       );
@@ -220,7 +266,9 @@ class SudokuNumberPad extends StatelessWidget {
                   Expanded(
                     child: ElevatedButton.icon(
                       onPressed: () => _requestHint(context, controller),
-                      icon: const Icon(Icons.lightbulb, size: 18),
+                      icon: controller.hintMode
+                          ? null
+                          : const Icon(Icons.lightbulb, size: 18),
                       label: FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Text(
@@ -236,6 +284,36 @@ class SudokuNumberPad extends StatelessWidget {
                         backgroundColor: controller.hintMode
                             ? Colors.amber
                             : Colors.blue.shade700,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Semantics(
+                      toggled: controller.markMode,
+                      child: ElevatedButton.icon(
+                        onPressed: controller.hintMode
+                            ? null
+                            : controller.toggleMarkMode,
+                        icon: Icon(
+                          controller.markMode
+                              ? Icons.check
+                              : Icons.edit_outlined,
+                          size: 18,
+                        ),
+                        label: const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('Mark'),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          fixedSize: const Size.fromHeight(48),
+                          foregroundColor: controller.markMode
+                              ? Colors.white
+                              : Colors.deepPurple.shade800,
+                          backgroundColor: controller.markMode
+                              ? AppTheme.primaryColor
+                              : Colors.deepPurple.shade50,
+                        ),
                       ),
                     ),
                   ),
