@@ -177,17 +177,6 @@ class SudokuController extends ChangeNotifier {
     return true;
   }
 
-  /// A disabled key may explain a pencil conflict without editing the square.
-  void explainBlockedMark(int digit) {
-    final cell = selectedCell;
-    if (!markMode || hintMode || gameOver || cell == null || !_canEnter(cell)) {
-      return;
-    }
-    _clearMarkConflicts();
-    _flashMarkConflicts(cell, digit);
-    notifyListeners();
-  }
-
   // Number pad state
   int? selectedNumber;
   int? selectedRow;
@@ -204,13 +193,6 @@ class SudokuController extends ChangeNotifier {
   // Locked squares can still be selected for highlighting in either mode.
   bool _canEnter(SudokuCell cell) =>
       !board.isLocked(cell) && (!markMode || cell.userValue == 0);
-
-  /// Inspecting a locked clue still allows choosing a number for another cell.
-  Set<int> get blockedDigits {
-    final cell = selectedCell;
-    if (cell == null || !_canEnter(cell)) return const {};
-    return {for (final peer in board.confirmedPeersOf(cell)) peer.userValue};
-  }
 
   /// Initialize game
   void initGame({required String difficulty, int? startLevel}) {
@@ -465,18 +447,9 @@ class SudokuController extends ChangeNotifier {
     return player.currentLevel;
   }
 
-  /// Apply the same keypad restriction in both input orders. If the number
-  /// came first, show the available keys for the tapped square on a conflict.
   void _enterFromKeypad(SudokuCell cell, int digit) {
     final numberFirst = selectedNumber != null;
     selectedNumber = null;
-    if (!markMode &&
-        board.confirmedPeersOf(cell).any((peer) => peer.userValue == digit)) {
-      selectedRow = cell.row;
-      selectedCol = cell.col;
-      notifyListeners();
-      return;
-    }
     // Keep a square selected while toggling multiple pencil marks.
     if (!markMode || numberFirst) selectedRow = selectedCol = null;
     setCellValue(cell.row, cell.col, digit);

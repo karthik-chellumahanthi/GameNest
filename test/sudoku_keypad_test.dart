@@ -12,32 +12,39 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   test(
-    'cell restrictions always leave the solution available on every difficulty',
+    'duplicate answers cost a heart in either input order on every difficulty',
     () {
       final game = SudokuController();
       addTearDown(game.dispose);
       for (final difficulty in ['Easy', 'Medium', 'Hard', 'Extreme']) {
         game.initGame(difficulty: difficulty);
         game.stopTimer();
-        final cells = game.board.cells.expand((r) => r);
-        for (final cell in cells.where((c) => !c.isInitial)) {
-          game.selectCell(cell.row, cell.col);
-          final blocked = game.blockedDigits;
-          expect(
-            blocked,
-            isNot(contains(game.board.solution[cell.row][cell.col])),
-          );
-          expect(blocked, {
-            for (final clue in cells.where((c) => c.isInitial))
-              if (clue.row == cell.row ||
-                  clue.col == cell.col ||
-                  (clue.row ~/ 3 == cell.row ~/ 3 &&
-                      clue.col ~/ 3 == cell.col ~/ 3))
-                clue.initialValue,
-          });
-        }
-        game.restartLevel();
-        expect(game.blockedDigits, isEmpty);
+        final board = game.board;
+        final remaining = board.remainingByDigit;
+        final cell = board.cells
+            .expand((r) => r)
+            .firstWhere(
+              (c) =>
+                  !c.isInitial &&
+                  board
+                      .confirmedPeersOf(c)
+                      .any((peer) => remaining[peer.userValue] > 0),
+            );
+        final digit = board
+            .confirmedPeersOf(cell)
+            .firstWhere((peer) => remaining[peer.userValue] > 0)
+            .userValue;
+        game.selectCell(cell.row, cell.col);
+        game.selectNumber(digit);
+        expect(cell.userValue, digit);
+        expect(game.hearts, 2);
+        game.clearCell(cell.row, cell.col);
+        game.selectNumber(digit);
+        game.selectCell(cell.row, cell.col);
+        expect(cell.userValue, digit);
+        expect(game.hearts, 1);
+        expect(game.player.totalMistakes, 2);
+        expect(board.remainingByDigit, remaining);
       }
     },
   );

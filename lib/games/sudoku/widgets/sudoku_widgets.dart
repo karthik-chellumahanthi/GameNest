@@ -181,7 +181,6 @@ class SudokuNumberPad extends StatelessWidget {
     return Consumer<SudokuController>(
       builder: (context, controller, _) {
         final remaining = controller.board.remainingByDigit;
-        final blocked = controller.blockedDigits;
         return Container(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           child: Column(
@@ -209,7 +208,6 @@ class SudokuNumberPad extends StatelessWidget {
                                       controller,
                                       row * 5 + col + 1,
                                       remaining,
-                                      blocked,
                                     ),
                                   ),
                                 ),
@@ -365,20 +363,13 @@ class SudokuNumberPad extends StatelessWidget {
     if (accepted) controller.toggleHintMode();
   }
 
-  Widget _key(
-    SudokuController controller,
-    int number,
-    List<int> remaining,
-    Set<int> blocked,
-  ) {
+  Widget _key(SudokuController controller, int number, List<int> remaining) {
     final delete = number == 10;
     final completed = !delete && remaining[number] == 0;
-    final ruledOut = blocked.contains(number);
-    final disabled = completed || ruledOut;
-    final selected = !disabled && controller.selectedNumber == number;
-    final button = ElevatedButton(
+    final selected = !completed && controller.selectedNumber == number;
+    return ElevatedButton(
       key: ValueKey('sudoku-key-$number'),
-      onPressed: disabled
+      onPressed: completed
           ? null
           : delete
           ? controller.clearSelectedCell
@@ -409,8 +400,6 @@ class SudokuNumberPad extends StatelessWidget {
                     '$number',
                     semanticsLabel: completed
                         ? '$number, complete'
-                        : ruledOut
-                        ? '$number, unavailable here, ${remaining[number]} remaining'
                         : '$number, ${remaining[number]} remaining',
                     style: const TextStyle(
                       fontSize: 18,
@@ -431,14 +420,6 @@ class SudokuNumberPad extends StatelessWidget {
                 ],
               ),
             ),
-    );
-    if (!controller.markMode || !ruledOut || completed) return button;
-    // Keep the disabled button's semantics and the existing red conflict flash.
-    return GestureDetector(
-      excludeFromSemantics: true,
-      behavior: HitTestBehavior.opaque,
-      onTap: () => controller.explainBlockedMark(number),
-      child: button,
     );
   }
 

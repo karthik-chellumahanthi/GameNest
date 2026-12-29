@@ -260,7 +260,7 @@ void main() {
   );
 
   testWidgets(
-    'the keypad rules out only confirmed row, column and box digits in both modes',
+    'square selection keeps all unfinished digits available in both modes',
     (tester) async {
       final game = SudokuController()
         ..initGame(difficulty: 'Hard')
@@ -292,24 +292,20 @@ void main() {
       expect(disabled(), isEmpty);
       await tester.tap(square(4, 4));
       await tester.pump();
-      // Row clue 5, column answer 8 and box hint 7. The note 6, red 9
-      // and unrelated clue 1 must all remain available.
-      expect(disabled(), {5, 7, 8});
+      // Row clue 5, column answer 8 and box hint 7 leave their keys active.
+      expect(disabled(), isEmpty);
       expect(
         find.descendant(of: key(5), matching: find.text('8')),
         findsOneWidget,
       );
-      await tester.tap(key(5));
-      await tester.pump();
-      expect(target.userValue, 0);
-      expect(game.hearts, 2);
       await tester.tap(find.text('Mark'));
       await tester.pump();
-      expect(disabled(), {5, 7, 8});
+      expect(disabled(), isEmpty);
       await tester.tap(key(7));
       await tester.pump();
       expect(game.hasMarkConflict(game.board.getCell(3, 5)), isTrue);
       expect(target.marks, isEmpty);
+      expect(game.hearts, 2);
       await tester.pump(const Duration(milliseconds: 400));
       expect(game.hasMarkConflict(game.board.getCell(3, 5)), isFalse);
       for (final digit in [6, 9]) {
@@ -317,25 +313,27 @@ void main() {
         await tester.pump();
       }
       expect(target.marks, {6, 9});
-      expect(disabled(), {5, 7, 8});
+      expect(disabled(), isEmpty);
       await tester.tap(find.text('Mark'));
       await tester.pump();
       await tester.tap(square(0, 2));
       await tester.pump();
-      expect(disabled(), {1});
+      expect(disabled(), isEmpty);
       await tester.tap(square(0, 2));
       await tester.pump();
       expect(disabled(), isEmpty);
 
-      // Number-first input cannot bypass the keypad restriction.
+      // A duplicate entered as an answer is a mistake, not a free hint.
       await tester.tap(key(8));
       await tester.pump();
       await tester.tap(square(4, 4));
       await tester.pump();
-      expect(disabled(), {5, 7, 8});
-      expect(target.userValue, 0);
+      expect(disabled(), isEmpty);
+      expect(target.userValue, 8);
       expect(target.marks, {6, 9});
-      expect(game.hearts, 2);
+      expect(game.hearts, 1);
+      await tester.tap(square(4, 4));
+      await tester.pump();
       await tester.tap(key(9));
       await tester.pumpAndSettle();
       expect(target.userValue, 9);

@@ -76,7 +76,7 @@ const gameGuides = <String, GameGuide>{
       ),
       (
         'Read the keypad',
-        'The small count shows how many of that digit are left on the whole board. At zero, the key stays gray. Select an editable square to gray out digits already confirmed in its row, column or 3 × 3 box. Only clues, correct answers and hints count. Red mistakes and pencil marks never block a digit.',
+        'The small number below each digit shows how many more times you need to place it on the board. Only clues, correct answers and hints count. A key turns gray and stops accepting input once all nine copies are in place.',
       ),
       (
         'Mark a possible digit',
@@ -84,7 +84,7 @@ const gameGuides = <String, GameGuide>{
       ),
       (
         'Check your marks',
-        'In Mark mode, tapping a digit ruled out for this square briefly highlights the conflicting numbers in light red. Marks cost no hearts. A correct answer or hint removes that digit from nearby marks in the same row, column and box. A wrong answer leaves the marks intact. Erase it to see the marks underneath.',
+        'If you try to mark a digit already confirmed in the same row, column or 3 × 3 box, the conflicting numbers flash light red and the mark is skipped. Marks cost no hearts. A correct answer or hint removes that digit from nearby marks in the same row, column and box. A wrong answer leaves the marks intact. Erase it to see the marks underneath.',
       ),
       (
         'Narrow the choices',
