@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_nest/screens/home_screen.dart';
@@ -158,5 +159,77 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip('Notifications'), findsOneWidget);
   });
+
+  test(
+    'fresh device fetches limit 1, stores permanently, and later syncs only newer messages',
+    () async {
+      final service = AnnouncementsService.instance;
+      final calls = <(Timestamp?, int)>[];
+
+      final firstMsg = AppAnnouncement(
+        id: 'm1',
+        title: 'Latest Only',
+        body: 'First sync fetches just this message.',
+        createdAt: DateTime.utc(2026, 12, 29, 10, 0),
+        createdAtNanoseconds: 123456000,
+      );
+      final newerMsg = AppAnnouncement(
+        id: 'm2',
+        title: 'New Announcement',
+        body: 'Fetched incrementally after cursor.',
+        createdAt: DateTime.utc(2026, 12, 29, 12, 0),
+        createdAtNanoseconds: 654321000,
+      );
+
+      // 1) Fresh device: no cursor, must ask for limit 1.
+      service.debugFetchOverride = (since, limit) async {
+        calls.add((since, limit));
+        return [firstMsg];
+      };
+      await service.initialize();
+      expect(calls, [(null, 1)]);
+      expect(service.state.value.items.map((e) => e.id).toList(), ['m1']);
+
+      // 2) Next open with 0 new messages: sends exact cursor + limit 10, keeps m1.
+      service.resetForTest();
+      service.debugFetchOverride = (since, limit) async {
+        calls.add((since, limit));
+        return const [];
+      };
+      await service.initialize();
+      expect(calls.last.$1, firstMsg.firestoreTimestamp);
+      expect(calls.last.$2, 10);
+      expect(service.state.value.items.map((e) => e.id).toList(), ['m1']);
+
+      // 3) Next open with 1 new message: merges m2 + keeps m1 permanently.
+      service.resetForTest();
+      service.debugFetchOverride = (since, limit) async {
+        calls.add((since, limit));
+        return [newerMsg];
+      };
+      await service.initialize();
+      expect(calls.last.$1, firstMsg.firestoreTimestamp);
+      expect(calls.last.$2, 10);
+      expect(
+        service.state.value.items.map((e) => e.id).toList(),
+        ['m2', 'm1'],
+      );
+      expect(service.state.value.unreadCount, 2);
+
+      // 4) Next open advances cursor to m2's exact timestamp.
+      service.resetForTest();
+      service.debugFetchOverride = (since, limit) async {
+        calls.add((since, limit));
+        return const [];
+      };
+      await service.initialize();
+      expect(calls.last.$1, newerMsg.firestoreTimestamp);
+      expect(calls.last.$2, 10);
+      expect(
+        service.state.value.items.map((e) => e.id).toList(),
+        ['m2', 'm1'],
+      );
+    },
+  );
 }
 
