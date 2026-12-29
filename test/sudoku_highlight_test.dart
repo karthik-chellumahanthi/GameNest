@@ -34,9 +34,8 @@ void main() {
         (c) => c.userValue == 0 && c != wrong && c != mark,
       );
       game.setCellValue(wrong.row, wrong.col, clue.userValue);
-      game.toggleMarkMode();
-      game.setCellValue(mark.row, mark.col, clue.userValue);
-      game.toggleMarkMode();
+      // Use a pre-existing mark to test highlighting independently of entry rules.
+      mark.setMarks([clue.userValue]);
 
       await tester.pumpWidget(
         ChangeNotifierProvider.value(
@@ -61,6 +60,39 @@ void main() {
 
       final original = colors();
       expect(original, hasLength(81));
+      expect(original, everyElement(Colors.white));
+      final fixed = tester.widget<Text>(
+        find.descendant(of: square(clue), matching: find.byType(Text)),
+      );
+      expect(fixed.style!.color, Colors.black);
+      expect(fixed.style!.fontSize, 30);
+      expect(fixed.style!.fontWeight, FontWeight.normal);
+      Border edges(int index) {
+        final tile = tester.widget<Container>(
+          find.descendant(
+            of: squares.at(index),
+            matching: find.byType(Container),
+          ),
+        );
+        return (tile.foregroundDecoration! as BoxDecoration).border! as Border;
+      }
+
+      final major = edges(0).left;
+      final minor = edges(1).left;
+      expect(major.width, 1.8);
+      expect(minor.width, .5);
+      expect(
+        major.color.computeLuminance(),
+        lessThan(minor.color.computeLuminance()),
+      );
+      for (var i = 0; i < 81; i++) {
+        final row = i ~/ 9, col = i % 9;
+        final border = edges(i);
+        expect(border.left, col % 3 == 0 ? major : minor);
+        expect(border.top, row % 3 == 0 ? major : minor);
+        expect(border.right, col == 8 ? major : BorderSide.none);
+        expect(border.bottom, row == 8 ? major : BorderSide.none);
+      }
       final bounds = tester.getRect(grid);
       for (final selected in [clue, wrong, mark, blank]) {
         await tester.tap(square(selected));
@@ -73,7 +105,8 @@ void main() {
           final cell = cells[i];
           final line = selected.row == cell.row || selected.col == cell.col;
           final match =
-              digit != 0 && (cell.userValue == digit || cell.mark == digit);
+              digit != 0 &&
+              (cell.userValue == digit || cell.marks.contains(digit));
           expect(paint[i] != original[i], line || match, reason: 'cell $i');
         }
         if (selected == clue) {
@@ -92,7 +125,14 @@ void main() {
       expect(game.hearts, 2);
       expect(game.player.totalMistakes, 1);
       expect(mark.userValue, 0);
-      expect(mark.mark, clue.userValue);
+      expect(mark.marks, {clue.userValue});
+      mark.setMarks([clue.userValue, clue.userValue % 9 + 1]);
+      await tester.tap(square(clue));
+      await tester.pump();
+      expect(colors()[cells.indexOf(mark)], const Color(0xFFD6EBFF));
+      await tester.tap(square(mark));
+      await tester.pump();
+      expect(colors()[cells.indexOf(clue)], Colors.white);
     },
   );
 
@@ -119,9 +159,10 @@ void main() {
       game.toggleMarkMode();
       game.selectCell(next.row, next.col);
       expect(game.selectedCell, same(next));
-      game.selectNumber(6);
+      final candidate = game.board.solution[first.row][first.col];
+      game.selectNumber(candidate);
       game.selectCell(first.row, first.col);
-      expect(first.mark, 6);
+      expect(first.marks, {candidate});
       expect(next.userValue, digit);
       game.selectCell(clue.row, clue.col);
       game.toggleHintMode();
@@ -129,7 +170,7 @@ void main() {
       game.selectCell(first.row, first.col);
       expect(game.hintMode, isFalse);
       expect(game.selectedCell, isNull);
-      expect(first.mark, 0);
+      expect(first.marks, isEmpty);
       expect(first.userValue, game.board.solution[first.row][first.col]);
       game.selectCell(clue.row, clue.col);
       game.restartLevel();

@@ -65,14 +65,23 @@ class SudokuController extends ChangeNotifier {
           throw const FormatException('Invalid Sudoku round');
         }
         final restored = _createBoardFromPuzzle(level.puzzle, level.solution);
-        // Older rounds have no marks. Ignore damaged notes without losing answers.
+        // The original format used one character per cell, with 0 for no mark.
         final marks = data['marks'];
-        final validMarks =
-            marks is String && RegExp(r'^[0-9]{81}$').hasMatch(marks);
         for (var i = 0; i < 81; i++) {
           final cell = restored.getCell(i ~/ 9, i % 9);
-          cell.setValue(int.parse(cells[i]));
-          if (validMarks) cell.setMark(int.parse(marks[i]));
+          if (marks is String && marks.length == 81) {
+            cell.setMarks([int.tryParse(marks[i]) ?? 0]);
+          } else if (marks is List && marks.length == 81) {
+            final notes = marks[i];
+            if (notes is List && notes.length <= 9) {
+              cell.setMarks(notes.whereType<int>());
+            }
+          }
+          final savedValue = int.parse(cells[i]);
+          cell.setValue(
+            savedValue,
+            preserveMarks: savedValue != level.solution[cell.row][cell.col],
+          );
         }
         if (restored.isSolved()) throw const FormatException('Finished puzzle');
         currentLevel = level;
@@ -115,10 +124,10 @@ class SudokuController extends ChangeNotifier {
             .expand((row) => row)
             .map((cell) => cell.userValue)
             .join(),
-        'marks': board.cells
-            .expand((row) => row)
-            .map((cell) => cell.mark)
-            .join(),
+        'marks': [
+          for (final cell in board.cells.expand((row) => row))
+            cell.marks.toList(),
+        ],
         'markMode': markMode,
         'seconds': elapsedSeconds,
         'hearts': hearts,
@@ -145,6 +154,40 @@ class SudokuController extends ChangeNotifier {
   Timer? gameTimer;
   Future<void>? _pendingSave;
 
+  Timer? _conflictTimer;
+  Set<SudokuCell> _markConflicts = const {};
+  bool hasMarkConflict(SudokuCell cell) => _markConflicts.contains(cell);
+
+  void _clearMarkConflicts() {
+    _conflictTimer?.cancel();
+    _conflictTimer = null;
+    _markConflicts = const {};
+  }
+
+  bool _flashMarkConflicts(SudokuCell cell, int digit) {
+    _markConflicts = board
+        .confirmedPeersOf(cell)
+        .where((peer) => peer.userValue == digit)
+        .toSet();
+    if (_markConflicts.isEmpty) return false;
+    _conflictTimer = Timer(const Duration(milliseconds: 400), () {
+      _clearMarkConflicts();
+      notifyListeners();
+    });
+    return true;
+  }
+
+  /// A disabled key may explain a pencil conflict without editing the square.
+  void explainBlockedMark(int digit) {
+    final cell = selectedCell;
+    if (!markMode || hintMode || gameOver || cell == null || !_canEnter(cell)) {
+      return;
+    }
+    _clearMarkConflicts();
+    _flashMarkConflicts(cell, digit);
+    notifyListeners();
+  }
+
   // Number pad state
   int? selectedNumber;
   int? selectedRow;
@@ -158,13 +201,20 @@ class SudokuController extends ChangeNotifier {
     return row == null || col == null ? null : board.getCell(row, col);
   }
 
-  // A clue can be inspected, and a filled answer can be inspected in Mark
-  // mode. Neither should consume the next digit chosen on the keypad.
+  // Locked squares can still be selected for highlighting in either mode.
   bool _canEnter(SudokuCell cell) =>
-      !cell.isInitial && (!markMode || cell.userValue == 0);
+      !board.isLocked(cell) && (!markMode || cell.userValue == 0);
+
+  /// Inspecting a locked clue still allows choosing a number for another cell.
+  Set<int> get blockedDigits {
+    final cell = selectedCell;
+    if (cell == null || !_canEnter(cell)) return const {};
+    return {for (final peer in board.confirmedPeersOf(cell)) peer.userValue};
+  }
 
   /// Initialize game
   void initGame({required String difficulty, int? startLevel}) {
+    _clearMarkConflicts();
     // Load level
     final levelNum = (startLevel ?? 1).clamp(1, 100);
     started = true;
@@ -225,6 +275,7 @@ class SudokuController extends ChangeNotifier {
 
   void pause() {
     _paused = true;
+    _clearMarkConflicts();
     stopTimer();
     _saveRound();
   }
@@ -236,6 +287,7 @@ class SudokuController extends ChangeNotifier {
 
   void toggleMarkMode() {
     if (gameOver || levelComplete || hintMode) return;
+    _clearMarkConflicts();
     markMode = !markMode;
     _saveRound();
     notifyListeners();
@@ -247,9 +299,18 @@ class SudokuController extends ChangeNotifier {
 
     final cell = board.getCell(row, col);
 
-    if (!_canEnter(cell)) return;
+    if (!_canEnter(cell) || (value != 0 && !board.canUseDigit(value))) return;
+    _clearMarkConflicts();
     if (markMode) {
-      cell.setMark(cell.mark == value ? 0 : value);
+      if (value == 0) {
+        cell.clear();
+      } else if (!cell.marks.contains(value) &&
+          _flashMarkConflicts(cell, value)) {
+        notifyListeners();
+        return;
+      } else {
+        cell.toggleMark(value);
+      }
       _saveRound();
       notifyListeners();
       return;
@@ -258,7 +319,7 @@ class SudokuController extends ChangeNotifier {
     // Check if it's valid
     final isCorrect = value == board.solution[row][col];
 
-    cell.setValue(value);
+    board.setCellValue(row, col, value);
 
     if (value != 0 && !isCorrect) {
       // Wrong number entered
@@ -278,6 +339,7 @@ class SudokuController extends ChangeNotifier {
 
   /// Clear cell
   void clearCell(int row, int col) {
+    _clearMarkConflicts();
     board.clearCell(row, col);
     _saveRound();
     notifyListeners();
@@ -285,6 +347,7 @@ class SudokuController extends ChangeNotifier {
 
   /// Toggle hint mode - player needs to select a cell to reveal
   void toggleHintMode() {
+    _clearMarkConflicts();
     hintMode = !hintMode;
     selectedNumber = selectedRow = selectedCol = null;
     hintError = null;
@@ -298,7 +361,11 @@ class SudokuController extends ChangeNotifier {
       final cell = board.getCell(selectedRow!, selectedCol!);
       // Only give hint for empty cells
       if (cell.userValue == 0) {
-        cell.setValue(board.solution[selectedRow!][selectedCol!]);
+        board.setCellValue(
+          cell.row,
+          cell.col,
+          board.solution[cell.row][cell.col],
+        );
         hintError = null;
         hintMode = false;
         selectedRow = null;
@@ -324,6 +391,7 @@ class SudokuController extends ChangeNotifier {
 
   /// Clear all user inputs
   void clearBoard() {
+    _clearMarkConflicts();
     board.reset();
     _saveRound();
     notifyListeners();
@@ -365,6 +433,18 @@ class SudokuController extends ChangeNotifier {
     initGame(difficulty: player.difficulty, startLevel: player.currentLevel);
   }
 
+  /// Leave a finished attempt without starting or saving a new puzzle.
+  void returnToSetup() {
+    if (!started || !gameOver) return;
+    stopTimer();
+    _clearMarkConflicts();
+    started = gameOver = levelComplete = _paused = false;
+    selectedNumber = selectedRow = selectedCol = null;
+    hintError = null;
+    markMode = hintMode = false;
+    notifyListeners();
+  }
+
   /// Go to next level
   void nextLevel() {
     if (levelComplete && player.currentLevel < 100) {
@@ -385,16 +465,32 @@ class SudokuController extends ChangeNotifier {
     return player.currentLevel;
   }
 
-  /// Select a number on the number pad
-  void selectNumber(int number) {
-    if (gameOver || hintMode) return;
-    final cell = selectedCell;
-    selectedRow = selectedCol = null;
-    if (cell != null && _canEnter(cell)) {
-      selectedNumber = null;
-      setCellValue(cell.row, cell.col, number);
+  /// Apply the same keypad restriction in both input orders. If the number
+  /// came first, show the available keys for the tapped square on a conflict.
+  void _enterFromKeypad(SudokuCell cell, int digit) {
+    final numberFirst = selectedNumber != null;
+    selectedNumber = null;
+    if (!markMode &&
+        board.confirmedPeersOf(cell).any((peer) => peer.userValue == digit)) {
+      selectedRow = cell.row;
+      selectedCol = cell.col;
+      notifyListeners();
       return;
     }
+    // Keep a square selected while toggling multiple pencil marks.
+    if (!markMode || numberFirst) selectedRow = selectedCol = null;
+    setCellValue(cell.row, cell.col, digit);
+  }
+
+  /// Select a number on the number pad
+  void selectNumber(int number) {
+    if (gameOver || hintMode || !board.canUseDigit(number)) return;
+    final cell = selectedCell;
+    if (cell != null && _canEnter(cell)) {
+      _enterFromKeypad(cell, number);
+      return;
+    }
+    selectedRow = selectedCol = null;
     selectedNumber = selectedNumber == number ? null : number;
     notifyListeners();
   }
@@ -412,9 +508,9 @@ class SudokuController extends ChangeNotifier {
 
     hintError = null;
     final number = selectedNumber;
-    if (number != null && _canEnter(board.getCell(row, col))) {
-      selectedNumber = selectedRow = selectedCol = null;
-      setCellValue(row, col, number);
+    final cell = board.getCell(row, col);
+    if (number != null && _canEnter(cell)) {
+      _enterFromKeypad(cell, number);
       return;
     }
     if (selectedRow == row && selectedCol == col) {
@@ -428,10 +524,9 @@ class SudokuController extends ChangeNotifier {
 
   /// Place selected number in selected cell
   void placeNumber() {
-    if (selectedNumber != null && selectedRow != null && selectedCol != null) {
-      setCellValue(selectedRow!, selectedCol!, selectedNumber!);
-      selectedNumber = null;
-      notifyListeners();
+    final cell = selectedCell, number = selectedNumber;
+    if (cell != null && number != null && _canEnter(cell)) {
+      _enterFromKeypad(cell, number);
     }
   }
 
@@ -463,6 +558,7 @@ class SudokuController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _clearMarkConflicts();
     stopTimer();
     _saveRound();
     super.dispose();

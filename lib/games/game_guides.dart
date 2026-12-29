@@ -72,15 +72,23 @@ const gameGuides = <String, GameGuide>{
     [
       (
         'Enter a digit',
-        'Choose Easy, Medium, Hard or Extreme to open your saved level. The shaded starting clues are fixed. Tap an empty square, then a number on the keypad. You can also select the number first. Select an editable cell and use the backspace key to erase it.',
+        'Choose Easy, Medium, Hard or Extreme to open your saved level. Tap an empty square, then a number on the keypad. You can also select the number first. Black clues and correct blue answers are locked. You can still tap them to highlight matching digits. Replace a red mistake or tap backspace to erase it.',
+      ),
+      (
+        'Read the keypad',
+        'The small count shows how many of that digit are left on the whole board. At zero, the key stays gray. Select an editable square to gray out digits already confirmed in its row, column or 3 × 3 box. Only clues, correct answers and hints count. Red mistakes and pencil marks never block a digit.',
       ),
       (
         'Mark a possible digit',
-        'Tap Mark to turn on the checkmark. Enter a digit in an empty square to put it in the top-right corner. A mark costs no hearts. Enter another digit to replace it, or enter the same digit again to erase it. Tap Mark again to return to normal entry. An answer or a hint replaces the mark.',
+        'Turn on Mark, select an empty square and tap any possible digits. Small blue marks sit in three rows, with 1–3 at the top, 4–6 in the middle and 7–9 at the bottom. Tap a digit again to remove it or use backspace to clear all marks in that square. Turn off Mark to enter an answer.',
+      ),
+      (
+        'Check your marks',
+        'In Mark mode, tapping a digit ruled out for this square briefly highlights the conflicting numbers in light red. Marks cost no hearts. A correct answer or hint removes that digit from nearby marks in the same row, column and box. A wrong answer leaves the marks intact. Erase it to see the marks underneath.',
       ),
       (
         'Narrow the choices',
-        'Tap a square to lightly shade its row and column. If it contains a digit, the other copies of that digit turn light blue, including pencil marks. Tap the same square again to clear the highlights. Use the row, column and 3 × 3 box to rule out digits for an empty square.',
+        'Tap a square to shade its row and column. Selecting a number or a single pencil mark also highlights every square containing that digit, including squares with several marks. Tap the same square again to clear the highlights. Use the row, column and 3 × 3 box to rule out digits for an empty square.',
       ),
       (
         'Solve an Extreme puzzle',

@@ -1036,7 +1036,7 @@ void main() {
   });
 
   for (final daily in [colorSpec, wordSpec]) {
-    testWidgets('${daily.title} daily completion shows Task completed and Setup', (tester) async {
+    testWidgets('${daily.title} daily completion shows Task completed and Home', (tester) async {
       final spec = GameSpec(daily.id, daily.title, daily.emoji, daily.description,
           daily.settings, (options, storage) {
         if (daily == colorSpec) {
@@ -1064,7 +1064,7 @@ void main() {
       expect(find.text('Task completed'), findsOneWidget);
       expect(find.text('Play again'), findsNothing);
       expect(find.text('Play next'), findsNothing);
-      await tester.tap(find.text('Setup'));
+      await tester.tap(find.text('Home'));
       await tester.pumpAndSettle();
       expect(find.text('Play'), findsOneWidget);
     });

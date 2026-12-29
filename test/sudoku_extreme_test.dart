@@ -75,7 +75,8 @@ void main() {
       final note = empty.first, wrong = empty.last;
       first.elapsedSeconds = 193;
       first.toggleMarkMode();
-      first.setCellValue(note.row, note.col, 7);
+      final candidate = first.board.solution[note.row][note.col];
+      first.setCellValue(note.row, note.col, candidate);
       first.toggleMarkMode();
       final mistake = first.board.solution[wrong.row][wrong.col] % 9 + 1;
       for (var i = 0; i < 3; i++) {
@@ -90,7 +91,7 @@ void main() {
       expect(game.getCurrentLevel(), 99);
       expect(game.hearts, 1);
       expect(game.elapsedSeconds, 193);
-      expect(game.board.getCell(note.row, note.col).mark, 7);
+      expect(game.board.getCell(note.row, note.col).marks, {candidate});
       expect(game.getCellValue(wrong.row, wrong.col), mistake);
       game.setCellValue(wrong.row, wrong.col, mistake);
       expect(game.gameOver, isTrue);
@@ -99,7 +100,7 @@ void main() {
       expect(game.getCurrentLevel(), 99);
       expect(game.hearts, 3);
       expect(game.elapsedSeconds, 0);
-      expect(game.board.getCell(note.row, note.col).mark, 0);
+      expect(game.board.getCell(note.row, note.col).marks, isEmpty);
 
       for (final level in [99, 100]) {
         expect(game.getCurrentLevel(), level);

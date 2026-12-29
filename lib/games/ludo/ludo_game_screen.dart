@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import '../../core/utils/game_delay.dart';
 import '../../core/utils/dialog_helper.dart';
 import '../../core/widgets/game_lifecycle.dart';
+import '../../core/widgets/game_home_button.dart';
 import 'ludo_models.dart';
 import 'ludo_controller.dart';
 import 'ludo_board.dart';
@@ -268,20 +269,21 @@ class _LudoGameScreenState extends State<LudoGameScreen>
         : controller.players
               .firstWhere((p) => p.id == controller.winnersOrder.first)
               .displayName;
-    showGameplayDialog<void>(
-      barrierDismissible: false,
+    showGameResultDialog(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (dialogContext, homeButton) => AlertDialog(
+        scrollable: true,
         title: const Text('🎉 Game Over'),
         content: Text('$winnerLabel wins the game!'),
         actions: [
+          homeButton,
           TextButton(
-            onPressed: () => Navigator.of(context).pop(),
+            onPressed: () => Navigator.of(dialogContext).pop(),
             child: const Text('View board'),
           ),
           FilledButton(
             onPressed: () {
-              Navigator.of(context).pop();
+              Navigator.of(dialogContext).pop();
               _restartGame();
             },
             child: const Text('Restart'),

@@ -840,12 +840,20 @@ class _ArcadeState extends State<ArcadeScreen>
         ));
       }
     }
-    if (game.finished) {
-      choices.add(('Setup', () => setState(() {
+    choices.add(('Home', () async {
+      // A single round can end before a best-of-three series is decided.
+      if (!game.finished) {
+        final confirmed = await DialogHelper.showExitConfirmation(
+          context,
+          message: 'Return to setup? Your unfinished series will be lost.',
+        );
+        if (!mounted || !confirmed || this.game != game) return;
+      }
+      setState(() {
         game.dispose();
         this.game = null;
-      })));
-    }
+      });
+    }));
 
     final theme = Theme.of(context);
     const buttonStyle = ButtonStyle(

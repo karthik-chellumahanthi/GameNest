@@ -108,6 +108,13 @@ class GameNestApp extends StatelessWidget {
               builder: (context) => const FruitMergeGameScreen(),
             );
           case '/tictactoe':
+            if (settings.arguments is! GameModeModel) {
+              return MaterialPageRoute(
+                builder: (_) => GameModeScreen(
+                  game: GameManager().getGameById('tictactoe')!,
+                ),
+              );
+            }
             return MaterialPageRoute(
               builder: (context) => const TicTacToeScreen(),
               settings: settings,

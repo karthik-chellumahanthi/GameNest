@@ -6,6 +6,7 @@ import '../models/tictactoe_models.dart';
 import '../widgets/tictactoe_widgets.dart';
 import '../../../core/utils/dialog_helper.dart';
 import '../../../core/widgets/game_lifecycle.dart';
+import '../../../core/widgets/game_home_button.dart';
 
 /// Main TicTacToe Game Screen
 class TicTacToeGameScreen extends StatefulWidget {
@@ -83,16 +84,28 @@ class _TicTacToeGameScreenState extends State<TicTacToeGameScreen> {
                       if (roundEnded && !viewingBoard)
                         Card(
                           elevation: 6,
-                          child: Padding(
+                          child: SingleChildScrollView(
                             padding: const EdgeInsets.all(16),
-                            child: Column(mainAxisSize: MainAxisSize.min, children: [
-                              TextButton(onPressed: () => setState(() => viewingBoard = true),
-                                child: const Text('View board')),
-                              FilledButton(
-                              onPressed: controller.restartGame,
-                              child: const Text('Play again'),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                FilledButton(
+                                  onPressed: controller.restartGame,
+                                  child: const Text('Play again'),
+                                ),
+                                Wrap(
+                                  alignment: WrapAlignment.center,
+                                  spacing: 8,
+                                  children: [
+                                    TextButton(
+                                      onPressed: () => setState(() => viewingBoard = true),
+                                      child: const Text('View board'),
+                                    ),
+                                    const GameHomeButton(),
+                                  ],
+                                ),
+                              ],
                             ),
-                            ]),
                           ),
                         ),
                     ],

@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/utils/dialog_helper.dart';
 import '../../core/utils/game_delay.dart';
 import '../../core/widgets/game_lifecycle.dart';
+import '../../core/widgets/game_home_button.dart';
 
 import '../../models/game_model.dart';
 import 'chess_board.dart';
@@ -502,22 +503,30 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
           !_engine.status.isGameOver) {
         return;
       }
-      await showGameplayDialog<void>(
-        barrierDismissible: false,
+      final wentHome = await showGameResultDialog(
         context: context,
-        builder: (dialogContext) => AlertDialog(
+        builder: (dialogContext, homeButton) => AlertDialog(
+          scrollable: true,
           title: Text(title),
-          content: Text(message),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(message),
+              if (_canContinueAfterGameOver) ...[
+                const SizedBox(height: 12),
+                ContinueRewardButtons(
+                  gameId: 'chess',
+                  reason: 'continue_round',
+                  onReward: () {
+                    Navigator.of(dialogContext).pop();
+                    _watchAdToContinue();
+                  },
+                ),
+              ],
+            ],
+          ),
           actions: [
-            if (_canContinueAfterGameOver)
-              ContinueRewardButtons(
-                gameId: 'chess',
-                reason: 'continue_round',
-                onReward: () {
-                  Navigator.of(dialogContext).pop();
-                  _watchAdToContinue();
-                },
-              ),
+            homeButton,
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(),
               child: const Text('View board'),
@@ -532,7 +541,7 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
           ],
         ),
       );
-      if (mounted &&
+      if (!wentHome && mounted &&
           generation == _gameGeneration &&
           _canContinueAfterGameOver) {
         setState(() => _reviewingResult = true);

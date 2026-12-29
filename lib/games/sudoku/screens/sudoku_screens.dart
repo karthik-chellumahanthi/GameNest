@@ -8,6 +8,7 @@ import '../controllers/sudoku_controller.dart';
 import '../widgets/sudoku_widgets.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/game_lifecycle.dart';
+import '../../../core/widgets/game_home_button.dart';
 
 /// Sudoku main screen - shows difficulty selection or game based on state
 class SudokuDifficultyScreen extends StatefulWidget {
@@ -251,10 +252,18 @@ class _SudokuGameState extends State<SudokuGameScreenGame> {
                                   _LevelCompleteScreen(controller: sudokuController)
                                 else
                                   _GameOverScreen(controller: sudokuController),
-                                TextButton.icon(
-                                  onPressed: () => setState(() => viewingBoard = !viewingBoard),
-                                  icon: Icon(viewingBoard ? Icons.emoji_events_outlined : Icons.visibility_outlined),
-                                  label: Text(viewingBoard ? 'Show result' : 'View board'),
+                                Wrap(
+                                  alignment: WrapAlignment.center,
+                                  spacing: 8,
+                                  children: [
+                                    TextButton.icon(
+                                      onPressed: () => setState(() => viewingBoard = !viewingBoard),
+                                      icon: Icon(viewingBoard ? Icons.emoji_events_outlined : Icons.visibility_outlined),
+                                      label: Text(viewingBoard ? 'Show result' : 'View board'),
+                                    ),
+                                    if (!viewingBoard)
+                                      GameHomeButton(onPressed: controller.returnToSetup),
+                                  ],
                                 ),
                               ])
                             : Column(
@@ -408,7 +417,7 @@ class _LevelCompleteScreen extends StatelessWidget {
                 ),
                 child: const Text('Retry'),
               ),
-              const SizedBox(width: 20),
+              if (canContinue) const SizedBox(width: 20),
               if (canContinue)
                 ElevatedButton(
                   onPressed: () {
@@ -476,38 +485,13 @@ class _GameOverScreen extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 40),
-          Wrap(
-            alignment: WrapAlignment.center,
-            runSpacing: 8,
-            children: [
-              ElevatedButton(
-                onPressed: () {
-                  Navigator.of(context).pop();
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.grey,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 12,
-                  ),
-                ),
-                child: const Text('Back'),
-              ),
-              const SizedBox(width: 20),
-              ElevatedButton(
-                onPressed: () {
-                  controller.restartLevel();
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.primaryColor,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 12,
-                  ),
-                ),
-                child: const Text('Retry'),
-              ),
-            ],
+          ElevatedButton(
+            onPressed: controller.restartLevel,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.primaryColor,
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            ),
+            child: const Text('Retry'),
           ),
         ],
       ),

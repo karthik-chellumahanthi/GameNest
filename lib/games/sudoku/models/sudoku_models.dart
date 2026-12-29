@@ -4,9 +4,14 @@ class SudokuCell {
   final int col;
   final int initialValue; // 0 means empty
   int userValue; // User input
-  int _mark = 0;
-  int get mark => _mark;
-  int get visibleDigit => userValue == 0 ? mark : userValue;
+  Set<int> _marks = const {};
+  Set<int> get marks => _marks;
+
+  // An incorrect entry hides its notes until the player erases the entry.
+  int get visibleDigit =>
+      userValue == 0 && _marks.length == 1 ? _marks.single : userValue;
+  bool showsDigit(int digit) =>
+      userValue == 0 ? _marks.contains(digit) : userValue == digit;
   bool isInitial; // True if cell is pre-filled
 
   SudokuCell({required this.row, required this.col, required this.initialValue})
@@ -16,26 +21,37 @@ class SudokuCell {
   /// Reset cell to initial value
   void reset() {
     userValue = initialValue;
-    _mark = 0;
+    _marks = const {};
   }
 
   /// Clear user input
   void clear() {
-    setValue(0);
+    setValue(0, preserveMarks: userValue != 0);
   }
 
-  /// A tentative digit never participates in answer validation or scoring.
-  void setMark(int digit) {
-    if (!isInitial && userValue == 0 && digit >= 0 && digit <= 9) {
-      _mark = digit;
+  /// Tentative digits never participate in answer validation or scoring.
+  void setMarks(Iterable<int> digits) {
+    if (isInitial || userValue != 0) return;
+    _marks = Set.unmodifiable(digits.where((d) => d >= 1 && d <= 9));
+  }
+
+  void toggleMark(int digit) {
+    if (digit < 1 || digit > 9) return;
+    final updated = {..._marks};
+    if (!updated.add(digit)) updated.remove(digit);
+    setMarks(updated);
+  }
+
+  void removeMark(int digit) {
+    if (_marks.contains(digit)) {
+      _marks = Set.unmodifiable(_marks.where((d) => d != digit));
     }
   }
 
-  /// Set user value
-  void setValue(int value) {
+  void setValue(int value, {bool preserveMarks = false}) {
     if (!isInitial && value >= 0 && value <= 9) {
       userValue = value;
-      _mark = 0;
+      if (!preserveMarks) _marks = const {};
     }
   }
 
@@ -57,14 +73,64 @@ class SudokuBoard {
     return cells[row][col];
   }
 
-  /// Set cell value
+  bool isLocked(SudokuCell cell) =>
+      cell.isInitial || cell.isCorrect(solution[cell.row][cell.col]);
+
+  /// Indexed by keypad digit (1–9). Derive counts from the board so a hint,
+  /// restart or restored game always gives the same result as manual entry.
+  List<int> get remainingByDigit {
+    final remaining = List<int>.filled(10, 0);
+    for (final row in cells) {
+      for (final cell in row) {
+        final answer = solution[cell.row][cell.col];
+        if (!cell.isCorrect(answer)) remaining[answer]++;
+      }
+    }
+    return remaining;
+  }
+
+  bool canUseDigit(int digit) =>
+      digit >= 1 && digit <= 9 && remainingByDigit[digit] > 0;
+
+  /// Each square sharing a row, column or box appears only once.
+  Iterable<SudokuCell> peersOf(SudokuCell cell) sync* {
+    for (final row in cells) {
+      for (final other in row) {
+        if (other == cell) continue;
+        if (other.row == cell.row ||
+            other.col == cell.col ||
+            (other.row ~/ 3 == cell.row ~/ 3 &&
+                other.col ~/ 3 == cell.col ~/ 3)) {
+          yield other;
+        }
+      }
+    }
+  }
+
+  /// Only clues, hints and correct answers rule out a digit for this square.
+  Iterable<SudokuCell> confirmedPeersOf(SudokuCell cell) =>
+      peersOf(cell).where(isLocked);
+
+  /// Only confirmed answers rule out candidates elsewhere.
   void setCellValue(int row, int col, int value) {
-    cells[row][col].setValue(value);
+    final cell = cells[row][col];
+    if (isLocked(cell)) return;
+    if (value == 0) {
+      cell.clear();
+      return;
+    }
+    final correct = value == solution[row][col];
+    cell.setValue(value, preserveMarks: !correct);
+    if (correct) {
+      for (final peer in peersOf(cell)) {
+        peer.removeMark(value);
+      }
+    }
   }
 
   /// Clear cell
   void clearCell(int row, int col) {
-    cells[row][col].clear();
+    setCellValue(row, col, 0);
   }
 
   /// Check if all cells are filled

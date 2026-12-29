@@ -5,6 +5,7 @@ import '../../../models/game_model.dart';
 import '../../../core/utils/constants.dart';
 import '../../../core/utils/dialog_helper.dart';
 import '../../../core/widgets/game_lifecycle.dart';
+import '../../../core/widgets/game_home_button.dart';
 import '../controllers/memory_controller.dart';
 import '../widgets/memory_card_widget.dart';
 
@@ -260,10 +261,10 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
 
   /// Show game over dialog with results
   void _showGameOverDialog(BuildContext context, MemoryController controller) {
-    showGameplayDialog<void>(
-      barrierDismissible: false,
+    showGameResultDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context, homeButton) => AlertDialog(
+        scrollable: true,
         title: const Text('Game Over!'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -300,6 +301,7 @@ class _MemoryGameScreenState extends State<MemoryGameScreen> {
           ],
         ),
         actions: [
+          homeButton,
           TextButton(
             onPressed: () {
               Navigator.pop(context);

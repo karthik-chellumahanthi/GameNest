@@ -2,6 +2,7 @@ import 'package:game_nest/core/widgets/gameplay_banner_space.dart';
 import '../../core/widgets/game_lifecycle.dart';
 import '../../services/remote_config_service.dart';
 import 'package:flutter/material.dart';
+import '../../core/widgets/game_home_button.dart';
 import 'package:game_nest/core/utils/dialog_helper.dart';
 import 'package:flutter/services.dart';
 import 'game_engine.dart';
@@ -599,6 +600,7 @@ class _EmojiPopScreenState extends State<EmojiPopScreen>
                         foregroundColor: Colors.white,
                       ),
                     ),
+                    const GameHomeButton(),
                   ],
                 ),
               ),

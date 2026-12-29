@@ -10,11 +10,13 @@ class SudokuCellWidget extends StatelessWidget {
   final int row;
   final int col;
   final int value;
-  final int mark;
+  final Set<int> marks;
+  final bool isIncorrect;
   final int initialValue;
   final bool isSelected;
   final bool inSelectedLine;
   final bool matchesDigit;
+  final bool markConflict;
   final VoidCallback onTap;
 
   const SudokuCellWidget({
@@ -22,56 +24,55 @@ class SudokuCellWidget extends StatelessWidget {
     required this.row,
     required this.col,
     required this.value,
-    this.mark = 0,
+    this.marks = const {},
+    this.isIncorrect = false,
     required this.initialValue,
     required this.isSelected,
     this.inSelectedLine = false,
     this.matchesDigit = false,
+    this.markConflict = false,
     required this.onTap,
   });
 
+  static const _ink = Color(0xFF1055B5);
+  static const _minor = BorderSide(color: Color(0xFF8695A7), width: 0.5);
+  static const _major = BorderSide(color: Color(0xFF1D2D42), width: 1.8);
+
   @override
   Widget build(BuildContext context) {
-    final controller = context.read<SudokuController>();
-    final isInitial = initialValue != 0;
-
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        decoration: BoxDecoration(
-          border: _getBorder(),
-          color: _getCellColor(isInitial),
+        decoration: BoxDecoration(color: _getCellColor()),
+        // Draw each shared edge once. Foreground borders keep the text and
+        // pencil slots centered even beside a thicker 3 × 3 divider.
+        foregroundDecoration: BoxDecoration(
+          border: Border(
+            top: row % 3 == 0 ? _major : _minor,
+            left: col % 3 == 0 ? _major : _minor,
+            bottom: row == 8 ? _major : BorderSide.none,
+            right: col == 8 ? _major : BorderSide.none,
+          ),
         ),
-        child: value == 0 && mark != 0
-            ? Padding(
-                padding: const EdgeInsets.only(top: 1, right: 2),
-                child: FractionallySizedBox(
-                  alignment: Alignment.topRight,
-                  widthFactor: .5,
-                  heightFactor: .6,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.topRight,
-                    child: Text(
-                      '$mark',
-                      semanticsLabel: 'Marked $mark',
-                      style: TextStyle(
-                        fontSize: 13,
-                        height: 1.1,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.teal.shade800,
-                      ),
+        child: value == 0
+            ? _pencilMarks()
+            : FractionallySizedBox(
+                // Keep the same digit-to-cell proportion across board sizes.
+                widthFactor: .82,
+                heightFactor: .82,
+                child: FittedBox(
+                  child: Text(
+                    '$value',
+                    style: TextStyle(
+                      fontSize: 30,
+                      height: 1.1,
+                      fontWeight: FontWeight.normal,
+                      color: initialValue != 0
+                          ? Colors.black
+                          : isIncorrect
+                          ? Colors.red
+                          : _ink,
                     ),
-                  ),
-                ),
-              )
-            : Center(
-                child: Text(
-                  value == 0 ? '' : value.toString(),
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    color: _getTextColor(controller, row, col),
                   ),
                 ),
               ),
@@ -79,53 +80,40 @@ class SudokuCellWidget extends StatelessWidget {
     );
   }
 
-  BorderSide _getBorderSide({bool thick = false}) {
-    return BorderSide(color: Colors.black, width: thick ? 2.0 : 1.0);
+  Widget? _pencilMarks() {
+    if (marks.isEmpty) return null;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (final digit in marks)
+          FractionallySizedBox(
+            widthFactor: 1 / 3,
+            heightFactor: 1 / 3,
+            alignment: Alignment((digit - 1) % 3 - 1.0, (digit - 1) ~/ 3 - 1.0),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                '$digit',
+                semanticsLabel: 'Marked $digit',
+                style: const TextStyle(
+                  fontSize: 14,
+                  height: 1.1,
+                  fontWeight: FontWeight.w600,
+                  color: _ink,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
   }
 
-  Border _getBorder() {
-    final top = (row % 3 == 0) ? _getBorderSide(thick: true) : _getBorderSide();
-    final bottom = (row % 3 == 2)
-        ? _getBorderSide(thick: true)
-        : _getBorderSide();
-    final left = (col % 3 == 0)
-        ? _getBorderSide(thick: true)
-        : _getBorderSide();
-    final right = (col % 3 == 2)
-        ? _getBorderSide(thick: true)
-        : _getBorderSide();
-
-    return Border(top: top, bottom: bottom, left: left, right: right);
-  }
-
-  Color _getCellColor(bool isInitial) {
-    if (isSelected) {
-      return AppTheme.primaryColor.withValues(alpha: 0.3);
-    }
-    // Keep fixed clues slightly darker. A matching digit takes priority
-    // over the row and column tint, including when an entry is incorrect.
-    if (matchesDigit) {
-      return isInitial ? const Color(0xFFBEDCF7) : const Color(0xFFD6EBFF);
-    }
-    if (inSelectedLine) {
-      return isInitial ? const Color(0xFFD6CEEA) : const Color(0xFFF0EBFC);
-    }
-    return isInitial ? Colors.grey[300]! : Colors.white;
-  }
-
-  Color _getTextColor(SudokuController controller, int row, int col) {
-    final userValue = controller.getCellValue(row, col);
-    final solutionValue = controller.board.solution[row][col];
-
-    if (userValue == 0) {
-      return Colors.black;
-    }
-
-    if (userValue == solutionValue) {
-      return AppTheme.primaryColor;
-    } else {
-      return Colors.red;
-    }
+  Color _getCellColor() {
+    if (markConflict) return const Color(0xFFFFCDD2);
+    if (isSelected) return const Color(0xFFB5DCFF);
+    if (matchesDigit) return const Color(0xFFD6EBFF);
+    if (inSelectedLine) return const Color(0xFFEEF6FF);
+    return Colors.white;
   }
 }
 
@@ -157,13 +145,18 @@ class SudokuGridWidget extends StatelessWidget {
                           row: row,
                           col: col,
                           value: cell.userValue,
-                          mark: cell.mark,
+                          marks: cell.marks,
+                          isIncorrect:
+                              cell.userValue != 0 &&
+                              !cell.isCorrect(
+                                controller.board.solution[row][col],
+                              ),
                           initialValue: cell.initialValue,
                           isSelected: cell == selected,
                           inSelectedLine:
                               selected?.row == row || selected?.col == col,
-                          matchesDigit:
-                              digit != 0 && cell.visibleDigit == digit,
+                          matchesDigit: digit != 0 && cell.showsDigit(digit),
+                          markConflict: controller.hasMarkConflict(cell),
                           onTap: () => controller.selectCell(row, col),
                         ),
                       );
@@ -187,6 +180,8 @@ class SudokuNumberPad extends StatelessWidget {
   Widget build(BuildContext context) {
     return Consumer<SudokuController>(
       builder: (context, controller, _) {
+        final remaining = controller.board.remainingByDigit;
+        final blocked = controller.blockedDigits;
         return Container(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           child: Column(
@@ -210,7 +205,12 @@ class SudokuNumberPad extends StatelessWidget {
                                 Expanded(
                                   child: Padding(
                                     padding: const EdgeInsets.all(2),
-                                    child: _key(controller, row * 5 + col + 1),
+                                    child: _key(
+                                      controller,
+                                      row * 5 + col + 1,
+                                      remaining,
+                                      blocked,
+                                    ),
                                   ),
                                 ),
                             ],
@@ -365,24 +365,80 @@ class SudokuNumberPad extends StatelessWidget {
     if (accepted) controller.toggleHintMode();
   }
 
-  Widget _key(SudokuController controller, int number) {
+  Widget _key(
+    SudokuController controller,
+    int number,
+    List<int> remaining,
+    Set<int> blocked,
+  ) {
     final delete = number == 10;
-    return ElevatedButton(
-      onPressed: delete
+    final completed = !delete && remaining[number] == 0;
+    final ruledOut = blocked.contains(number);
+    final disabled = completed || ruledOut;
+    final selected = !disabled && controller.selectedNumber == number;
+    final button = ElevatedButton(
+      key: ValueKey('sudoku-key-$number'),
+      onPressed: disabled
+          ? null
+          : delete
           ? controller.clearSelectedCell
           : () => controller.selectNumber(number),
       style: ElevatedButton.styleFrom(
-        foregroundColor: Colors.white,
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        foregroundColor: delete ? Colors.white : const Color(0xFF073965),
+        disabledBackgroundColor: const Color(0xFFE4E8ED),
+        disabledForegroundColor: const Color(0xFF606B78),
+        fixedSize: const Size.fromHeight(40),
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        side: selected
+            ? const BorderSide(color: Color(0xFF1055B5), width: 2)
+            : null,
         backgroundColor: delete
             ? Colors.orange
-            : controller.selectedNumber == number
-            ? Colors.deepPurple
-            : AppTheme.primaryColor,
+            : selected
+            ? const Color(0xFF83CFFF)
+            : const Color(0xFFB9E5FF),
       ),
       child: delete
           ? const Icon(Icons.backspace_outlined, semanticLabel: 'Delete')
-          : Text('$number'),
+          : FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$number',
+                    semanticsLabel: completed
+                        ? '$number, complete'
+                        : ruledOut
+                        ? '$number, unavailable here, ${remaining[number]} remaining'
+                        : '$number, ${remaining[number]} remaining',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      height: 1.1,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  ExcludeSemantics(
+                    child: Text(
+                      '${remaining[number]}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        height: 1.1,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+    );
+    if (!controller.markMode || !ruledOut || completed) return button;
+    // Keep the disabled button's semantics and the existing red conflict flash.
+    return GestureDetector(
+      excludeFromSemantics: true,
+      behavior: HitTestBehavior.opaque,
+      onTap: () => controller.explainBlockedMark(number),
+      child: button,
     );
   }
 

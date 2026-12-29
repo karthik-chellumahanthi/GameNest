@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/utils/dialog_helper.dart';
 import '../../models/game_model.dart';
 import '../../core/widgets/game_lifecycle.dart';
+import '../../core/widgets/game_home_button.dart';
 import '../../core/widgets/game_header_line.dart';
 import 'orchard.dart';
 import 'orchard_board.dart';
@@ -103,6 +104,17 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
       board = OrchardBoard(Orchard(), changed, HapticFeedback.selectionClick);
     });
     unawaited(saveRound());
+  }
+
+  void _returnToSetup() {
+    if (board?.model.over != true) return;
+    setState(() {
+      board = null;
+      viewingBoard = paused = false;
+      lastSnapshot = null;
+    });
+    // A finished crate should not reopen over the Play screen on the next visit.
+    unawaited(prefs!.remove(keyRound));
   }
 
   Future<void> restart() async {
@@ -404,9 +416,17 @@ class _FruitMergeState extends State<FruitMergeGameScreen>
             child: Text(game == null ? 'Play' : 'Play Again'),
           ),
           if (game != null)
-            TextButton(onPressed: () => setState(() => viewingBoard = true), child: const Text('View board')),
-          if (game != null)
-            TextButton(onPressed: leave, child: const Text('Back to Games')),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              children: [
+                TextButton(
+                  onPressed: () => setState(() => viewingBoard = true),
+                  child: const Text('View board'),
+                ),
+                GameHomeButton(onPressed: _returnToSetup),
+              ],
+            ),
         ],
       ),
     );
