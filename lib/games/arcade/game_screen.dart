@@ -146,6 +146,8 @@ class _ArcadeState extends State<ArcadeScreen>
   Future<bool> _save({bool force = false}) async {
     final g = game;
     if (g is Bricks && force) return g.confirmCheckpoint();
+    // 2048 saves on each move. Verify a fresh write before promising a resume.
+    if (g is NumberMerge && force) return g.save();
     if (g is! SavedRound || !g.savesProgress) return true;
     _sinceSave = 0;
     try {
@@ -303,7 +305,9 @@ class _ArcadeState extends State<ArcadeScreen>
       final saved = await _save(force: true);
       if (!mounted) return;
       final message = switch (game) {
-        NumberMerge() => 'Your game is saved. You can continue where you left off.',
+        NumberMerge() => saved
+            ? 'Your game is saved. You can continue where you left off.'
+            : 'Could not save your latest progress. Leave anyway?',
         SavedRound g when g.savesProgress && SavedRound.daily(g.options) =>
           saved ? 'Your daily puzzle is saved on this device. Resume it before midnight today.'
               : 'This daily puzzle cannot be saved. Leave it anyway?',

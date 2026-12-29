@@ -207,7 +207,6 @@ class PurchaseRecord {
     this.passType,
     required this.status,
     this.coinsGranted,
-    this.priceInr,
     this.startsAt,
     this.expiresAt,
     required this.coveredGameIds,
@@ -220,7 +219,6 @@ class PurchaseRecord {
   final String? passType;
   final String status;
   final int? coinsGranted;
-  final int? priceInr;
   final DateTime? startsAt;
   final DateTime? expiresAt;
   final List<String> coveredGameIds;
@@ -236,8 +234,7 @@ class PurchaseRecord {
       coinsGranted: data['coinsGranted'] is num
           ? (data['coinsGranted'] as num).toInt()
           : null,
-      priceInr: data['priceInr'] is num ? (data['priceInr'] as num).toInt() : null,
-      startsAt: _parseTimestamp(data['startsAt']),
+      startsAt: _parseTimestamp(data['startedAt'] ?? data['startsAt']),
       expiresAt: _parseTimestamp(data['expiresAt']),
       coveredGameIds: _parseStringList(data['coveredGameIds']),
       createdAt: _parseTimestamp(data['createdAt']),

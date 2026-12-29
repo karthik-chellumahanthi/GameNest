@@ -286,12 +286,12 @@ class _DeletionPermanentNoticeStepScreenState
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Immediate Permanent Deletion',
+                          'What happens to your records',
                           style: theme.textTheme.titleMedium,
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'Once you confirm below, your account is permanently deleted right away. All saved purchases, passes, and Virtual Coins are wiped immediately and cannot be restored.',
+                          'Your profile, wallet and in-app purchase history are deleted. Limited purchase identifiers and payment status records remain to prevent duplicate claims and handle refunds. Google Play keeps its own order history. Game progress saved on this device is separate from your account.',
                         ),
                         const Divider(height: 24),
                         Text(

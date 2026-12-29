@@ -88,6 +88,50 @@ void main() {
     expect(ids.last, ids.first);
   });
 
+  testWidgets('Guests and signed-in players can read the privacy policy offline', (tester) async {
+    for (final signedIn in [false, true]) {
+      if (signedIn) {
+        AccountService.instance.setStateForTest(
+          const AccountSnapshot(signedInUid: 'uid_test_1'),
+        );
+      }
+      await tester.pumpWidget(const MaterialApp(home: ProfileScreen()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Privacy Policy'));
+      await tester.pumpAndSettle();
+      expect(find.text('GameNest Privacy Policy'), findsOneWidget);
+      expect(find.text('Ad privacy choices'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.text('Email GameNest support'), 400,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.textContaining('karthikch834@gmail.com'), findsWidgets);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('Purchase history never presents legacy catalogue prices as payments', (tester) async {
+    AccountService.instance.setStateForTest(AccountSnapshot(
+      signedInUid: 'uid_test_1',
+      profile: _sampleProfile(),
+      purchasesLoaded: true,
+      transactionsLoaded: true,
+      purchases: [
+        PurchaseRecord.fromMap({
+          'productId': 'coins_100',
+          'priceInr': 12,
+          'status': 'completed',
+        }, 'receipt'),
+      ],
+    ));
+    await tester.pumpWidget(const MaterialApp(home: ProfileScreen()));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('View amounts paid on Google Play'), 200);
+    expect(find.text('100 coins'), findsOneWidget);
+    expect(find.text('₹12'), findsNothing);
+  });
+
   testWidgets('Signed-in profile shows loading until account details arrive', (tester) async {
     final accounts = AccountService.instance;
     accounts.setStateForTest(AccountSnapshot(signedInUid: 'uid_test_1'));
@@ -495,7 +539,8 @@ void main() {
 
       // Step 3 warns of immediate permanent deletion with no 48-hour recovery notice
       expect(find.text('Final Notice (3 of 3)'), findsOneWidget);
-      expect(find.text('Immediate Permanent Deletion'), findsOneWidget);
+      expect(find.text('What happens to your records'), findsOneWidget);
+      expect(find.textContaining('prevent duplicate claims'), findsOneWidget);
       expect(find.textContaining('48'), findsNothing);
       final confirmDeleteBtn = find.text('Delete Account Permanently');
       await tester.scrollUntilVisible(confirmDeleteBtn, 120);
@@ -538,7 +583,6 @@ void main() {
               productId: '$tag #${start + i}',
               purchaseType: 'coins',
               status: 'completed',
-              priceInr: 12,
               coveredGameIds: const [],
             ),
           );

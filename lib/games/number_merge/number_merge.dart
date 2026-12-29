@@ -131,10 +131,9 @@ class NumberMerge extends Session {
     }
   }
 
-  void save() {
-    prefs.setString(
-      saveKey,
-      jsonEncode({
+  Future<bool> save() async {
+    try {
+      final data = jsonEncode({
         'board': board.toList(),
         'score': score,
         'continued': continued,
@@ -142,8 +141,12 @@ class NumberMerge extends Session {
         'undo': undoState?.$1,
         'oldScore': undoState?.$2,
         'oldContinued': undoState?.$3,
-      }),
-    );
+      });
+      return await prefs.setString(saveKey, data);
+    } catch (error) {
+      debugPrint('Could not save 2048: $error');
+      return false;
+    }
   }
 
   @override

@@ -241,7 +241,7 @@ class SudokuNumberPad extends StatelessWidget {
                             ),
                             child: Text(
                               controller.hintError ??
-                                  'Select an empty cell to reveal the answer',
+                                  'Tap an empty square or a red mistake',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 14,
@@ -263,7 +263,9 @@ class SudokuNumberPad extends StatelessWidget {
                 children: [
                   Expanded(
                     child: ElevatedButton.icon(
-                      onPressed: () => _requestHint(context, controller),
+                      onPressed: controller.hintMode || controller.canRequestHint
+                          ? () => _requestHint(context, controller)
+                          : null,
                       icon: controller.hintMode
                           ? null
                           : const Icon(Icons.lightbulb, size: 18),
@@ -348,13 +350,14 @@ class SudokuNumberPad extends StatelessWidget {
       controller.toggleHintMode();
       return;
     }
+    if (!controller.canRequestHint) return;
     final board = controller.board;
     controller.stopTimer();
     final accepted = await DialogHelper.showRewardPrompt(
       context,
       gameId: 'sudoku',
       reason: 'hint',
-      message: 'Watch an ad to reveal the answer in one empty square.',
+      message: 'Watch an ad to fill one empty square or correct one red mistake.',
     );
     if (!context.mounted || controller.board != board || controller.gameOver) {
       return;

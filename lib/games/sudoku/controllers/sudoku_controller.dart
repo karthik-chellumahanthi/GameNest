@@ -327,8 +327,12 @@ class SudokuController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Toggle hint mode - player needs to select a cell to reveal
+  bool get canRequestHint =>
+      started && !gameOver && !levelComplete && !hintMode && !board.isSolved();
+
+  /// A hint can fill any unresolved cell, including a wrong final entry.
   void toggleHintMode() {
+    if (!hintMode && !canRequestHint) return;
     _clearMarkConflicts();
     hintMode = !hintMode;
     selectedNumber = selectedRow = selectedCol = null;
@@ -341,8 +345,7 @@ class SudokuController extends ChangeNotifier {
   void applyHintToCell() {
     if (selectedRow != null && selectedCol != null && hintMode) {
       final cell = board.getCell(selectedRow!, selectedCol!);
-      // Only give hint for empty cells
-      if (cell.userValue == 0) {
+      if (!board.isLocked(cell)) {
         board.setCellValue(
           cell.row,
           cell.col,
@@ -356,8 +359,7 @@ class SudokuController extends ChangeNotifier {
         _finishIfSolved();
         _saveRound();
       } else {
-        // Show error if user selected filled cell
-        hintError = 'Select empty cell';
+        hintError = 'Choose an empty square or a red mistake.';
       }
       notifyListeners();
     }

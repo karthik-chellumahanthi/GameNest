@@ -96,7 +96,7 @@ const gameGuides = <String, GameGuide>{
       ),
       (
         'Use hearts and hints',
-        'A wrong entry costs one of three hearts. Hint followed by an empty square reveals its answer. Finish the board to unlock the next level in that difficulty. Retry replays this puzzle. After the last heart, Watch ad to continue restores one heart once per attempt. Your entries, timer and mistakes carry over.',
+        'A wrong entry costs one of three hearts. To get a hint, watch an ad or spend 5 coins, then tap an empty square or a red mistake. The correct answer is locked in. This does not restore a lost heart. Finish the board to unlock the next level in that difficulty. Retry replays this puzzle. After the last heart you can continue once with one heart, keeping your entries, timer and mistakes.',
       ),
       (
         'Resume a puzzle',

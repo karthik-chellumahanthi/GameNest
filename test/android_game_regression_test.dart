@@ -444,7 +444,7 @@ void main() {
     expect(find.text('Cancel hint'), findsOneWidget);
     expect(tester.getRect(find.byType(SudokuGridWidget)), initialGrid);
     expect(
-      find.text('Select an empty cell to reveal the answer'),
+      find.text('Tap an empty square or a red mistake'),
       findsOneWidget,
     );
     final cancelHint = find.text('Cancel hint');

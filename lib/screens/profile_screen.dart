@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../services/account_service.dart';
 import '../services/billing_service.dart';
 import '../widgets/auth_dialog.dart';
 import 'account_deletion_flow.dart';
+import 'privacy_policy_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -95,7 +97,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Profile')),
+      appBar: AppBar(
+        title: const Text('Profile'),
+        actions: const [PrivacyPolicyButton()],
+      ),
       body: SafeArea(
         child: ValueListenableBuilder<AccountSnapshot>(
           valueListenable: AccountService.instance.state,
@@ -199,6 +204,26 @@ class _SignedInProfileBody extends StatelessWidget {
     final hh = local.hour.toString().padLeft(2, '0');
     final mm = local.minute.toString().padLeft(2, '0');
     return '$y-$m-$d $hh:$mm';
+  }
+
+  Future<void> _openOrderHistory(BuildContext context) async {
+    try {
+      final opened = await launchUrl(
+        Uri.https('play.google.com', '/store/account/orderhistory'),
+        mode: LaunchMode.externalApplication,
+      );
+      if (opened) return;
+    } catch (_) {
+      // Some devices have neither the Play Store nor a browser installed.
+    }
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'In Google Play, open Payments & subscriptions, then Budget & history.',
+        ),
+      ),
+    );
   }
 
   @override
@@ -344,14 +369,21 @@ class _SignedInProfileBody extends StatelessWidget {
               ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                title: Text(purchase.productId),
+                title: Text(
+                  StoreOfferCatalog.byId(purchase.productId)?.title ??
+                      purchase.productId,
+                ),
                 subtitle: Text(
-                  'Status: ${purchase.status}'
+                  '${purchase.status}'
+                  '${purchase.createdAt != null ? ' • ${_formatDateTime(purchase.createdAt)}' : ''}'
                   '${purchase.expiresAt != null ? ' • Expires: ${_formatDateTime(purchase.expiresAt)}' : ''}',
                 ),
-                trailing: purchase.priceInr != null
-                    ? Text('₹${purchase.priceInr}')
-                    : null,
+              ),
+            if (account.purchases.isNotEmpty)
+              TextButton.icon(
+                onPressed: () => _openOrderHistory(context),
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('View amounts paid on Google Play'),
               ),
           ],
         ),

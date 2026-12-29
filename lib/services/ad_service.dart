@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import '../models/account_models.dart';
+import 'ad_privacy.dart';
 
 /// Controls banner slot maximum height in logical pixels so loaded banners
 /// fit cleanly inside [GameplayBannerSpace].
@@ -27,6 +28,53 @@ const String _androidTestBannerAdUnitId =
     'ca-app-pub-3940256099942544/9214589741';
 const String _androidTestRewardedAdUnitId =
     'ca-app-pub-3940256099942544/5224354917';
+
+/// Google expires rewarded ads after an hour. Refresh a little early, and
+/// check age again on use in case Android suspended our timer.
+class RewardedAdCache {
+  RewardedAdCache(this.onExpired, {this.now = DateTime.now});
+
+  static const lifetime = Duration(minutes: 55);
+  final VoidCallback onExpired;
+  final DateTime Function() now;
+  RewardedAd? _ad;
+  DateTime? _loadedAt;
+  Timer? _expiry;
+
+  RewardedAd? get current {
+    if (_ad == null) return null;
+    final age = now().difference(_loadedAt!);
+    if (age.isNegative || age >= lifetime) clear();
+    return _ad;
+  }
+
+  void put(RewardedAd ad) {
+    clear();
+    _ad = ad;
+    _loadedAt = now();
+    _expiry = Timer(lifetime, () {
+      clear();
+      onExpired();
+    });
+  }
+
+  RewardedAd? take() {
+    final ad = current;
+    _expiry?.cancel();
+    _expiry = null;
+    _ad = null;
+    _loadedAt = null;
+    return ad;
+  }
+
+  void clear() {
+    _expiry?.cancel();
+    _expiry = null;
+    unawaited(_ad?.dispose());
+    _ad = null;
+    _loadedAt = null;
+  }
+}
 
 /// Centralized AdMob banner and rewarded ad service for Android.
 class AdService {
@@ -52,7 +100,12 @@ class AdService {
   Future<bool>? _initFuture;
   bool _sdkInitialized = false;
 
-  RewardedAd? _rewardedAd;
+  final _privacy = AdPrivacy();
+  ValueListenable<bool> get privacyOptionsRequired => _privacy.optionsRequired;
+  bool _editingPrivacy = false;
+  int _rewardGeneration = 0;
+  AppLifecycleListener? _lifecycle;
+  late final _rewarded = RewardedAdCache(_refreshWhileActive);
   Future<RewardedAd?>? _rewardedLoadFuture;
   bool _isShowingFullScreenAd = false;
 
@@ -77,13 +130,15 @@ class AdService {
 
   /// Whether real Mobile Ads SDK calls are supported in the current runtime.
   bool get isSupported =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android && !_isWidgetTest;
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.android &&
+      !_isWidgetTest;
 
   bool get isShowingFullScreenAd =>
       debugIsShowingAdOverride ?? _isShowingFullScreenAd;
 
   bool get hasReadyRewardedAd =>
-      debugReadyRewardedOverride ?? (_rewardedAd != null);
+      debugReadyRewardedOverride ?? (_rewarded.current != null);
 
   bool get canAttemptRewardedLoad =>
       debugShowRewardedOverride == null &&
@@ -117,8 +172,7 @@ class AdService {
     if (_remoteAdsEnabled != enabled) {
       _remoteAdsEnabled = enabled;
       if (!enabled) {
-        _rewardedAd?.dispose();
-        _rewardedAd = null;
+        _discardRewarded();
       }
       _passRevision.value++;
     }
@@ -141,15 +195,44 @@ class AdService {
 
   /// Returns true when banner ads should be shown for [gameId].
   bool isBannerEnabledForGame([String? gameId]) {
-    if (!_bannersEnabled.value || !_remoteAdsEnabled) return false;
+    if (!_bannersEnabled.value || !_remoteAdsEnabled || _editingPrivacy) {
+      return false;
+    }
     final target = gameId ?? _activeGameId;
     return !_activePass.coversGame(target, policy: _passPolicy);
   }
 
-  /// Ensures the Google Mobile Ads SDK is initialized and preloads a rewarded ad.
+  void _discardRewarded() {
+    _rewardGeneration++;
+    _rewardedLoadFuture = null;
+    _rewarded.clear();
+  }
+
+  void _refreshWhileActive() {
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+        !_editingPrivacy &&
+        canAttemptRewardedLoad) {
+      unawaited(preloadRewardedAd());
+    }
+  }
+
+  Future<bool> showPrivacyOptions() async {
+    if (_editingPrivacy || !_privacy.optionsRequired.value) return false;
+    _editingPrivacy = true;
+    _discardRewarded();
+    _passRevision.value++;
+    try {
+      return await _privacy.showOptions();
+    } finally {
+      _editingPrivacy = false;
+      _passRevision.value++;
+      _refreshWhileActive();
+    }
+  }
+
+  /// Do not initialize or request ads until UMP permits it.
   Future<bool> ensureInitialized() async {
-    if (!isSupported) return false;
-    if (_sdkInitialized) return true;
+    if (!isSupported || !_remoteAdsEnabled || _editingPrivacy) return false;
     return await (_initFuture ??= _initializeInternal().whenComplete(() {
       _initFuture = null;
     }));
@@ -158,12 +241,18 @@ class AdService {
   Future<bool> _initializeInternal() async {
     if (!isSupported) return false;
     try {
+      if (!await _privacy.ensureReady() ||
+          !_remoteAdsEnabled ||
+          _editingPrivacy) {
+        return false;
+      }
       if (!_sdkInitialized) {
         await MobileAds.instance.initialize();
         _sdkInitialized = true;
+        _lifecycle = AppLifecycleListener(onResume: _refreshWhileActive);
+        unawaited(preloadRewardedAd());
       }
-      unawaited(preloadRewardedAd());
-      return true;
+      return _remoteAdsEnabled && !_editingPrivacy;
     } catch (_) {
       return false;
     }
@@ -173,17 +262,24 @@ class AdService {
   Future<RewardedAd?> preloadRewardedAd({
     Duration timeout = const Duration(seconds: 4),
   }) {
-    if (!_remoteAdsEnabled) return Future<RewardedAd?>.value(null);
-    if (_rewardedAd != null) return Future<RewardedAd?>.value(_rewardedAd);
-    if (!isSupported) return Future<RewardedAd?>.value(null);
-    final load = _rewardedLoadFuture ??= _loadRewardedAd();
+    if (!_remoteAdsEnabled || _editingPrivacy || !isSupported) {
+      return Future.value(null);
+    }
+    final cached = _rewarded.current;
+    if (cached != null) return Future.value(cached);
+    final generation = _rewardGeneration;
+    final load = _rewardedLoadFuture ??= _loadRewardedAd(generation)
+        .whenComplete(() {
+          if (generation == _rewardGeneration) _rewardedLoadFuture = null;
+        });
     return load.timeout(timeout, onTimeout: () => null);
   }
 
-  Future<RewardedAd?> _loadRewardedAd() async {
+  Future<RewardedAd?> _loadRewardedAd(int generation) async {
     final adUnitId = rewardedAdUnitId;
-    if (adUnitId == null || !await ensureInitialized()) {
-      _rewardedLoadFuture = null;
+    if (adUnitId == null ||
+        !await ensureInitialized() ||
+        generation != _rewardGeneration) {
       return null;
     }
 
@@ -194,25 +290,31 @@ class AdService {
         request: const AdRequest(),
         rewardedAdLoadCallback: RewardedAdLoadCallback(
           onAdLoaded: (ad) {
-            _rewardedLoadFuture = null;
-            if (!_remoteAdsEnabled || _rewardedAd != null) {
+            if (!_remoteAdsEnabled ||
+                generation != _rewardGeneration ||
+                completer.isCompleted) {
               ad.dispose();
+              if (!completer.isCompleted) completer.complete(null);
             } else {
-              _rewardedAd = ad;
+              _rewarded.put(ad);
+              completer.complete(ad);
             }
-            if (!completer.isCompleted) completer.complete(_rewardedAd);
           },
           onAdFailedToLoad: (_) {
-            _rewardedLoadFuture = null;
             if (!completer.isCompleted) completer.complete(null);
           },
         ),
       );
     } catch (_) {
-      _rewardedLoadFuture = null;
       if (!completer.isCompleted) completer.complete(null);
     }
-    return completer.future;
+    return completer.future.timeout(
+      const Duration(seconds: 60),
+      onTimeout: () {
+        if (!completer.isCompleted) completer.complete(null);
+        return null;
+      },
+    );
   }
 
   /// Shows a rewarded ad and resolves `true` only if the user earns the reward.
@@ -224,13 +326,12 @@ class AdService {
     if (!isSupported || _isShowingFullScreenAd) {
       return false;
     }
-    if (!await ensureInitialized()) return false;
-
-    final ad = _rewardedAd ?? await preloadRewardedAd();
-    if (ad == null || !_remoteAdsEnabled || _isShowingFullScreenAd) return false;
-    if (identical(_rewardedAd, ad)) {
-      _rewardedAd = null;
+    if (_rewarded.current == null) await preloadRewardedAd();
+    if (!_remoteAdsEnabled || _editingPrivacy || _isShowingFullScreenAd) {
+      return false;
     }
+    final ad = _rewarded.take();
+    if (ad == null) return false;
 
     final completer = Completer<bool>();
     var earned = false;
@@ -288,9 +389,9 @@ class AdService {
     _isShowingFullScreenAd = false;
     _sdkInitialized = false;
     _initFuture = null;
-    _rewardedLoadFuture = null;
-    _rewardedAd?.dispose();
-    _rewardedAd = null;
+    _lifecycle?.dispose();
+    _lifecycle = null;
+    _discardRewarded();
   }
 }
 
@@ -320,15 +421,19 @@ class _GameplayBannerAdState extends State<GameplayBannerAd> {
   int _retrySeconds = 10;
 
   void _retryLater(int generation) {
-    if (!mounted || generation != _loadGeneration || _retryTimer != null) return;
+    if (!mounted || generation != _loadGeneration || _retryTimer != null) {
+      return;
+    }
     _retryTimer = Timer(Duration(seconds: _retrySeconds), () {
       _retryTimer = null;
-      if (!mounted || generation != _loadGeneration ||
+      if (!mounted ||
+          generation != _loadGeneration ||
           !AdService.instance.isBannerEnabledForGame(widget.gameId)) {
         return;
       }
       if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
-          ModalRoute.of(context)?.isCurrent == false || !TickerMode.valuesOf(context).enabled) {
+          ModalRoute.of(context)?.isCurrent == false ||
+          !TickerMode.valuesOf(context).enabled) {
         _retryLater(generation);
         return;
       }
@@ -377,7 +482,8 @@ class _GameplayBannerAdState extends State<GameplayBannerAd> {
 
   void _loadIfNeeded() {
     final service = AdService.instance;
-    if (!service.isSupported || !service.isBannerEnabledForGame(widget.gameId)) {
+    if (!service.isSupported ||
+        !service.isBannerEnabledForGame(widget.gameId)) {
       return;
     }
 
@@ -391,9 +497,11 @@ class _GameplayBannerAdState extends State<GameplayBannerAd> {
     _loadedOrientation = orientation;
     _disposeBanner();
     final generation = _loadGeneration;
-    unawaited(_loadBanner(generation, width).catchError((Object _) {
-      _retryLater(generation);
-    }));
+    unawaited(
+      _loadBanner(generation, width).catchError((Object _) {
+        _retryLater(generation);
+      }),
+    );
   }
 
   Future<void> _loadBanner(int generation, int width) async {

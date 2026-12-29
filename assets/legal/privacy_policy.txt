@@ -1,0 +1,34 @@
+GameNest Privacy Policy
+Last updated 29 December 2026
+
+Playing as a guest
+GameNest is an Android game collection. You can play without an account. We use Google services for app settings, messages and advertising. Those services can process device data even when you play as a guest.
+
+Games and pictures on your phone
+Game progress, scores, settings, puzzle answers and the messages you have read are stored on your device. Game saves are shared by people using the same app installation. Signing out or deleting an account does not erase them. Android device backup settings may also affect this data.
+If you choose a gallery picture for Sliding Puzzle, GameNest keeps a private copy on your phone to resume that puzzle. The game removes its copy when you complete or replace the puzzle. GameNest does not upload the picture. Clearing app storage removes local saves and preferences.
+
+Your account
+If you choose email or Google sign-in, Firebase Authentication handles sign-in credentials. GameNest uses your email, player name if provided, sign-in method, account identifiers and account activity dates to manage your profile, secure your account and restore purchases. We use Firebase Authentication, Cloud Firestore and Cloud Functions to provide these services. A local copy of your balance and pass coverage supports offline display. You need a connection to spend coins.
+
+Payments and rewards
+Google Play handles checkout and payment details. GameNest processes purchase tokens, order and product identifiers, subscription status, billing dates and wallet entries to verify purchases, grant passes and coins, handle refunds and prevent duplicate claims. Coin transactions can include the game and the reward you chose. Your Google Play order history shows the amounts paid. GameNest does not receive your full payment card details.
+
+Advertising
+Google AdMob provides banners and optional rewarded ads. It may process your IP address, approximate location, device or advertising identifiers, ad interactions and diagnostic information to deliver and measure ads, detect fraud and personalize ads where permitted. An active pass removes standard ads in covered games. Rewarded ads are optional even with a pass. You can decline them. Where Google requires privacy choices, you can review them on this screen in the app. Android also provides advertising privacy controls.
+
+Messages and app settings
+Firebase Cloud Messaging and Remote Config use installation identifiers, registration tokens and app or device information to deliver messages and manage features, updates and maintenance. Local play reminders run on your phone. You can turn notifications off in Android settings.
+
+Service providers
+We use Google and Firebase to provide these features. They may process information in India and other countries. Google explains its practices at https://policies.google.com/privacy and https://policies.google.com/technologies/partner-sites. We may also disclose information when required by law.
+
+Retention and deletion
+We keep your account profile, purchases and coin history while your account exists. Deleting your account removes your sign-in, profile, GameNest ID, passes, wallet and in-app transaction history. We retain limited purchase verification records, including the purchase token hash, internal user and purchase IDs, order and product identifiers, grant status, amounts of coins granted and timestamps, to prevent repeated claims and handle payment disputes and refunds. These records have no automatic expiry. Google Play maintains its own payment records. Google services may keep separate service logs and backups under their own retention policies.
+
+Delete your GameNest account
+In the app, open Profile, select Delete Account and follow the confirmation steps. If you cannot use the app, email karthikch834@gmail.com from your registered address and request GameNest account deletion. Include your GameNest ID if available. We may need to verify account ownership. Never send your password, one-time codes or payment details.
+Deletion is permanent. Cancel any recurring subscription separately in Google Play under Payments & subscriptions. To remove local game progress, clear GameNest storage in Android settings.
+
+Your choices and contact
+To ask about your data, request access, correction or deletion, withdraw consent or raise a privacy concern, contact the GameNest developer at karthikch834@gmail.com. Tell us which feature your request concerns so we can help. We will update this policy when our practices change.

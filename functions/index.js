@@ -64,7 +64,6 @@ const PASS_CATALOG = {
     passType: 'monthly',
     isSubscription: true,
     durationDays: 30,
-    priceInr: 15,
     autoRenewing: true,
   },
   ad_free_yearly: {
@@ -72,7 +71,6 @@ const PASS_CATALOG = {
     passType: 'yearly',
     isSubscription: true,
     durationDays: 365,
-    priceInr: 120,
     autoRenewing: true,
   },
   ad_free_lifetime: {
@@ -80,15 +78,14 @@ const PASS_CATALOG = {
     passType: 'lifetime',
     isSubscription: false,
     durationDays: null,
-    priceInr: 230,
     autoRenewing: false,
   },
 };
 
 const COIN_CATALOG = {
-  coins_100: { productId: 'coins_100', coins: 100, priceInr: 12 },
-  coins_230: { productId: 'coins_230', coins: 230, priceInr: 25 },
-  coins_450: { productId: 'coins_450', coins: 450, priceInr: 40 },
+  coins_100: { productId: 'coins_100', coins: 100 },
+  coins_230: { productId: 'coins_230', coins: 230 },
+  coins_450: { productId: 'coins_450', coins: 450 },
 };
 
 function requireUid(request) {
@@ -744,7 +741,6 @@ async function syncPassToUser({
       passType: passProduct.passType,
       status,
       orderId,
-      priceInr: passProduct.priceInr,
       startedAt: previous?.startedAt || info.startsAt || now,
       expiresAt: info.expiresAt || null,
       autoRenewing: !revoked && info.autoRenewing,
@@ -952,7 +948,6 @@ exports.verifyPlayPurchase = onCall(async (request) => {
       productId: coinProduct.productId,
       status: 'completed',
       orderId: effectiveOrderId,
-      priceInr: coinProduct.priceInr,
       coinsGranted: coinProduct.coins,
       createdAt: now,
       updatedAt: now,

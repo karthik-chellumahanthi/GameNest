@@ -40,10 +40,12 @@ Future<void> main() async {
   await AccountService.instance.initialize();
   unawaited(BillingService.instance.initialize());
   unawaited(MessagingService.instance.initialize());
-  if (RemoteConfigService.instance.state.value.adsEnabled) {
-    unawaited(AdService.instance.ensureInitialized());
-  }
   runApp(const GameNestApp());
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (RemoteConfigService.instance.state.value.adsEnabled) {
+      unawaited(AdService.instance.ensureInitialized());
+    }
+  });
 }
 
 /// GameNest App - Root widget
