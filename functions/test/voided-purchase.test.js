@@ -351,9 +351,13 @@ function billingFixture() {
   } };
   currentDb = db;
   assert.equal(require('googleapis').google.androidpublisher(), publisher);
-  const send = (json) => handlers.handlePlayRtdn.run({ data: { message: { json } } });
+  const send = (json) => handlers.handlePlayRtdn.run({ data: { message: { json: {
+    packageName: 'com.karthik.gamenest', ...json,
+  } } } });
   return {
-    db, play, uid, userPath, handlers,
+    db, play, uid, userPath, handlers, send,
+    purchased: (purchaseToken, sku) =>
+      send({ oneTimeProductNotification: { purchaseToken, sku, notificationType: 1 } }),
     pass: () => db.store.get(userPath).adFreePass,
     order: (id) => db.store.get(userPath + '/purchases/' + id),
     verify: (purchaseToken, productId = 'ad_free_monthly') =>
@@ -377,6 +381,195 @@ function billingFixture() {
     },
   };
 }
+
+test('Play alone recovers all three coin packs and consumes each only after credit', async () => {
+  const f = billingFixture();
+  const consumed = new Set();
+  let expected = 100;
+  publisher.purchases.products = {
+    get: async ({ token, productId }) => ({ data: {
+      productId, purchaseState: 0, consumptionState: consumed.has(token) ? 1 : 0,
+      obfuscatedExternalAccountId: f.uid, orderId: token,
+    } }),
+    consume: async ({ token }) => {
+      assert.equal(f.db.store.get(f.userPath).wallet.coinBalance, expected);
+      assert.ok(!consumed.has(token));
+      consumed.add(token);
+    },
+  };
+  for (const count of [100, 230, 450]) {
+    const product = 'coins_' + count;
+    const token = 'play_' + count;
+    expected += count;
+    await f.purchased(token, product);
+    assert.ok(consumed.has(token));
+    await f.purchased(token, product);
+    const later = await f.verify(token, product);
+    assert.equal(later.alreadyGranted, true);
+    assert.equal(f.db.store.get(f.userPath).wallet.coinBalance, expected);
+  }
+  assert.equal([...f.db.store.keys()].filter(k => k.includes('/coinTransactions/')).length, 3);
+  assert.equal([...f.db.store.keys()].filter(k => k.includes('/purchases/')).length, 3);
+});
+
+test('notification and app racing with a lost consume response only credit once', async () => {
+  const f = billingFixture();
+  let consumed = false;
+  publisher.purchases.products = {
+    get: async () => ({ data: {
+      purchaseState: 0, consumptionState: consumed ? 1 : 0, obfuscatedExternalAccountId: f.uid,
+    } }),
+    consume: async () => {
+      consumed = true;
+      throw new Error('response lost');
+    },
+  };
+  await Promise.all([f.purchased('race', 'coins_100'), f.verify('race', 'coins_100')]);
+  assert.equal(consumed, true);
+  assert.equal(f.db.store.get(f.userPath).wallet.coinBalance, 200);
+  assert.equal([...f.db.store.keys()].filter(k => k.includes('/coinTransactions/')).length, 1);
+});
+
+test('a failed consume is retried without crediting twice', async () => {
+  const f = billingFixture();
+  let attempts = 0;
+  publisher.purchases.products.consume = async () => {
+    if (++attempts === 1) throw new Error('temporary outage');
+  };
+  await assert.rejects(f.purchased('coin-retry', 'coins_230'), { code: 'unavailable' });
+  await f.purchased('coin-retry', 'coins_230');
+  assert.equal(attempts, 2);
+  assert.equal(f.db.store.get(f.userPath).wallet.coinBalance, 330);
+});
+
+test('Lifetime Pass is restored once without opening the app, and a void stays revoked', async () => {
+  const f = billingFixture();
+  let acknowledged = false;
+  publisher.purchases.products = {
+    get: async () => ({ data: {
+      purchaseState: 0, acknowledgementState: acknowledged ? 1 : 0,
+      obfuscatedExternalAccountId: f.uid, orderId: 'life',
+    } }),
+    acknowledge: async () => {
+      assert.equal(f.pass().passType, 'lifetime');
+      acknowledged = true;
+    },
+  };
+  await f.purchased('life', 'ad_free_lifetime');
+  assert.equal(acknowledged, true);
+  const first = f.pass().activePurchaseId;
+  await f.purchased('life', 'ad_free_lifetime');
+  assert.equal((await f.verify('life', 'ad_free_lifetime')).purchaseId, first);
+  assert.equal(f.pass().activeGrants.length, 1);
+  await f.refund('life', 'life');
+  await f.purchased('life', 'ad_free_lifetime');
+  assert.equal(f.pass().isActive, false);
+});
+
+test('first monthly and yearly notifications recover the Play owner and plan without an app callback', async () => {
+  for (const product of ['ad_free_monthly', 'ad_free_yearly']) {
+    const f = billingFixture();
+    f.subscription('initial', 'order', 30, product);
+    const info = f.play.get('initial');
+    info.acknowledgementState = 'ACKNOWLEDGEMENT_STATE_PENDING';
+    let acknowledgments = 0;
+    publisher.purchases.subscriptions = { acknowledge: async ({ subscriptionId, token }) => {
+      assert.equal(subscriptionId, product);
+      assert.equal(token, 'initial');
+      assert.equal(f.pass().productId, product);
+      acknowledgments++;
+      info.acknowledgementState = 'ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED';
+    } };
+    await f.renew('initial', 4);
+    assert.equal(f.pass().isActive, true);
+    const id = f.pass().activePurchaseId;
+    await f.renew('initial', 4);
+    assert.equal((await f.verify('initial', product)).purchaseId, id);
+    assert.equal(acknowledgments, 1);
+    assert.equal(f.pass().activeGrants.length, 1);
+  }
+});
+
+test('first notifications never trust the message owner or grant pending, consumed or voided orders', async () => {
+  const f = billingFixture();
+  const info = { purchaseState: 0 };
+  publisher.purchases.products.get = async () => ({ data: info });
+  await f.send({ oneTimeProductNotification: {
+    notificationType: 1, purchaseToken: 'unowned', sku: 'coins_100', uid: f.uid,
+  } });
+  info.obfuscatedExternalAccountId = f.uid;
+  info.purchaseState = 2;
+  await f.purchased('pending', 'coins_100');
+  info.purchaseState = 0;
+  info.consumptionState = 1;
+  await f.purchased('consumed', 'coins_100');
+  info.consumptionState = 0;
+  await f.refund('void', 'order');
+  await f.purchased('void', 'coins_100');
+  await f.send({ packageName: 'other.app', oneTimeProductNotification: {
+    notificationType: 1, purchaseToken: 'other', sku: 'coins_100',
+  } });
+  f.subscription('unowned', 'order');
+  delete f.play.get('unowned').externalAccountIdentifiers;
+  await f.renew('unowned', 4);
+  f.subscription('pending', 'order');
+  f.play.get('pending').subscriptionState = 'SUBSCRIPTION_STATE_PENDING';
+  await f.renew('pending', 4);
+  f.db.store.set('accountDeletionJobs/' + f.uid, {});
+  await f.purchased('deleting', 'coins_100');
+  assert.equal(f.pass().isActive, false);
+  assert.equal(f.db.store.get(f.userPath).wallet.coinBalance, 100);
+  assert.equal([...f.db.store.keys()].filter(k => k.includes('/purchases/')).length, 0);
+});
+
+test('early purchase notifications retry pending or missing Play state without granting early', async () => {
+  const f = billingFixture();
+  const coins = {
+    eventTimeMillis: String(Date.now()),
+    oneTimeProductNotification: { notificationType: 1, purchaseToken: 'early', sku: 'coins_100' },
+  };
+  const info = { obfuscatedExternalAccountId: f.uid, purchaseState: 2, orderId: 'paid' };
+  publisher.purchases.products.get = async () => ({ data: info });
+  publisher.purchases.products.consume = async () => { info.consumptionState = 1; };
+  await assert.rejects(f.send(coins), { code: 'unavailable' });
+  await f.send({ ...coins, eventTimeMillis: String(Date.now() - 16 * 60000) });
+  assert.equal(f.db.store.get(f.userPath).wallet.coinBalance, 100);
+  info.purchaseState = 0;
+  await f.send(coins);
+  const result = await f.verify('early', 'coins_100');
+  assert.equal(result.alreadyGranted, true);
+  assert.equal(result.balanceAfter, 200);
+  assert.equal(f.db.store.get(f.userPath).wallet.coinBalance, 200);
+
+  const sub = {
+    eventTimeMillis: String(Date.now()),
+    subscriptionNotification: { notificationType: 4, purchaseToken: 'early-sub' },
+  };
+  f.play.set('early-sub', Object.assign(new Error('not ready'), { code: 404 }));
+  await assert.rejects(f.send(sub), { code: 'unavailable' });
+  f.subscription('early-sub', 'first');
+  f.play.get('early-sub').subscriptionState = 'SUBSCRIPTION_STATE_PENDING';
+  await assert.rejects(f.send(sub), { code: 'unavailable' });
+  assert.equal(f.pass().isActive, false);
+  f.play.get('early-sub').subscriptionState = 'SUBSCRIPTION_STATE_ACTIVE';
+  await f.send(sub);
+  assert.equal(f.pass().isActive, true);
+});
+
+test('a different signed-in user cannot claim the Play owner’s purchase before notification', async () => {
+  const f = billingFixture();
+  publisher.purchases.products.get = async () => ({ data: {
+    obfuscatedExternalAccountId: 'other-account', purchaseState: 0,
+  } });
+  await assert.rejects(f.verify('other', 'coins_100'), { code: 'permission-denied' });
+  await assert.rejects(f.verify('other', 'ad_free_lifetime'), { code: 'permission-denied' });
+  f.subscription('other-sub', 'first');
+  f.play.get('other-sub').externalAccountIdentifiers.obfuscatedExternalAccountId = 'other-account';
+  await assert.rejects(f.verify('other-sub'), { code: 'permission-denied' });
+  assert.equal(f.db.store.get(f.userPath).wallet.coinBalance, 100);
+  assert.equal(f.pass().isActive, false);
+  assert.equal([...f.db.store.keys()].filter(k => k.includes('/purchases/')).length, 0);
+});
 
 test('a late refund only revokes its own order, and later renewals remain restorable', async () => {
   const f = billingFixture();

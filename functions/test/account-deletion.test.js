@@ -9,7 +9,7 @@ test('an interrupted deletion remains queued and a retry finishes after Auth del
   const job = 'accountDeletionJobs/' + uid;
   const user = 'users/' + uid;
   const code = 'accountCodes/1234567890';
-  const docs = new Map([[job, { accountCode: '1234567890' }], [user, { uid }], [code, { uid }]]);
+  const docs = new Map([[user, { uid, accountCode: '1234567890' }], [code, { uid }]]);
   let authExists = true;
   let interrupt = true;
   function ref(path) {
@@ -26,8 +26,13 @@ test('an interrupted deletion remains queued and a retry finishes after Auth del
     collection: (name) => ({ doc: (id) => ref(name + '/' + id) }),
     runTransaction: async (fn) => {
       const deletes = [];
-      await fn({ get: (doc) => doc.get(), delete: (doc) => deletes.push(doc.path) });
+      const result = await fn({
+        get: (doc) => doc.get(),
+        set: (doc, value) => docs.set(doc.path, value),
+        delete: (doc) => deletes.push(doc.path),
+      });
       deletes.forEach((path) => docs.delete(path));
+      return result;
     },
   };
   for (const [name, value] of Object.entries({
@@ -41,9 +46,21 @@ test('an interrupted deletion remains queued and a retry finishes after Auth del
     Object.defineProperty(admin, name, { configurable: true, value });
     t.after(() => original ? Object.defineProperty(admin, name, original) : delete admin[name]);
   }
-  const { finishAccountDeletion } = require('../index.js');
+  const { finishAccountDeletion, requestAccountDeletion } = require('../index.js');
+  const now = Math.floor(Date.now() / 1000);
+  const submit = (authTime, expectedUid = uid) => requestAccountDeletion.run({
+    auth: { uid, token: { auth_time: authTime, iat: now } },
+    data: { expectedUid, confirmationPhrase: 'delete', acknowledgedPermanentLoss: true, auth_time: now },
+  });
+  for (const time of [undefined, now - 301, now + 120, String(now)]) {
+    await assert.rejects(submit(time), { code: 'unauthenticated' });
+  }
+  await assert.rejects(submit(now, 'other_user'), { code: 'permission-denied' });
+  assert.equal(authExists, true);
+  assert.equal(docs.has(job), false);
+  assert.equal(docs.has(user), true);
+  await assert.rejects(submit(now), /temporary Firestore failure/);
   const event = { params: { uid }, data: { ref: ref(job), data: () => docs.get(job) } };
-  await assert.rejects(finishAccountDeletion.run(event), /temporary Firestore/);
   assert.equal(authExists, false);
   assert.ok(docs.has(job));
   interrupt = false;

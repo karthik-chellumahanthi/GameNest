@@ -12,9 +12,8 @@ import 'ad_privacy.dart';
 /// fit cleanly inside [GameplayBannerSpace].
 const double gameplayBannerSlotHeight = 108.0;
 
-// Keep false until you publish to the Google Play Production track.
-// Flip to true (or pass --dart-define=USE_LIVE_ADS=true) for Production builds.
-const bool _allowLiveAdsInRelease = false;
+// Live ads are enabled for Production release builds (debug builds stay on test ads).
+const bool _allowLiveAdsInRelease = true;
 const bool _forceLiveAds = bool.fromEnvironment('USE_LIVE_ADS');
 
 // Live Android AdMob unit IDs.

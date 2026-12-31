@@ -18,6 +18,8 @@ import 'ad_service.dart';
 
 enum GoogleSignInOutcome { signedIn, canceled }
 
+enum AccountDeletionResult { deleted, pending, signedOut }
+
 Future<T> _timeAccountStep<T>(String step, Future<T> Function() run) async {
   if (kReleaseMode) return run();
   final timer = Stopwatch()..start();
@@ -74,6 +76,7 @@ class AccountSnapshot {
   const AccountSnapshot({
     this.initialized = false,
     this.busy = false,
+    this.deletionPending = false,
     this.backendAvailable = false,
     this.signedInUid,
     this.authEmail,
@@ -97,6 +100,7 @@ class AccountSnapshot {
 
   final bool initialized;
   final bool busy;
+  final bool deletionPending;
   final bool backendAvailable;
   final String? signedInUid;
   final String? authEmail;
@@ -126,6 +130,7 @@ class AccountSnapshot {
   AccountSnapshot copyWith({
     bool? initialized,
     bool? busy,
+    bool? deletionPending,
     bool? backendAvailable,
     String? signedInUid,
     bool clearSignedInUid = false,
@@ -156,6 +161,7 @@ class AccountSnapshot {
     return AccountSnapshot(
       initialized: initialized ?? this.initialized,
       busy: busy ?? this.busy,
+      deletionPending: clearSignedInUid ? false : deletionPending ?? this.deletionPending,
       backendAvailable: backendAvailable ?? this.backendAvailable,
       signedInUid:
           clearSignedInUid ? null : (signedInUid ?? this.signedInUid),
@@ -237,6 +243,12 @@ class AccountService {
   Future<Map<String, dynamic>> Function()? debugRequestDeletionOverride;
 
   @visibleForTesting
+  Future<void> Function(String uid, String? password)? debugDeletionReauthOverride;
+
+  @visibleForTesting
+  Future<void> Function(String uid)? debugDeletionReloadOverride;
+
+  @visibleForTesting
   Future<PlayPurchaseVerificationResult> Function({
     required String productId,
     required String purchaseToken,
@@ -256,6 +268,10 @@ class AccountService {
   bool _accountSetupFailed = false;
   bool _googleInitialized = false;
   String? _deletingUid;
+  Timer? _deletionRetry;
+  AppLifecycleListener? _deletionLifecycle;
+  Future<AccountDeletionResult?>? _deletionCheck;
+  int _retryDelaySeconds = 5;
   Timer? _expiryTimer;
 
   StreamSubscription<User?>? _authSub;
@@ -314,6 +330,7 @@ class AccountService {
         state.value = state.value.copyWith(
           initialized: true,
           backendAvailable: true,
+          busy: false,
           clearSignedInUid: true,
           clearAuthEmail: true,
           clearAuthDisplayName: true,
@@ -348,6 +365,7 @@ class AccountService {
 
   void _attachUserSession(User user, {required bool ensureServer}) {
     if (FirebaseAuth.instance.currentUser?.uid != user.uid) return;
+    if (state.value.signedInUid != user.uid) _stopDeletionChecks();
     _sessionGeneration++;
     _accountSetupFailed = false;
     _provisioningFuture = null;
@@ -358,6 +376,7 @@ class AccountService {
       state.value = AccountSnapshot(initialized: state.value.initialized, signedInUid: user.uid);
       _loadOfflinePassCache(user.uid);
       _syncAdsAndExpiryTimer();
+      _restoreDeletionCheck(user.uid);
     }
     state.value = state.value.copyWith(
       backendAvailable: true,
@@ -388,6 +407,10 @@ class AccountService {
         if (generation != _sessionGeneration) return;
         if (!snap.exists || snap.data() == null) {
           if (_deletingUid == user.uid) return;
+          if (state.value.deletionPending) {
+            if (!snap.metadata.isFromCache) unawaited(checkPendingDeletion());
+            return;
+          }
           // Wait for non-cached confirmation unless explicit sign-in/up requested provisioning.
           if ((ensureServer || !snap.metadata.isFromCache) &&
               _provisioningFuture == null) {
@@ -417,6 +440,7 @@ class AccountService {
   }
 
   void _detachUserSession() {
+    _stopDeletionChecks();
     _sessionGeneration++;
     _accountSetupFailed = false;
     _provisioningFuture = null;
@@ -607,6 +631,10 @@ class AccountService {
   }
 
   Future<bool> loadAccountDetails() async {
+    if (state.value.deletionPending) {
+      await checkPendingDeletion();
+      if (state.value.deletionPending || !state.value.isSignedIn) return false;
+    }
     final generation = _sessionGeneration;
     try {
       await _ensureServerAccount();
@@ -762,18 +790,23 @@ class AccountService {
       return;
     }
 
+    final uid = state.value.signedInUid;
     _detachUserSession();
+    final generation = _sessionGeneration;
     state.value = AccountSnapshot(initialized: state.value.initialized, backendAvailable: state.value.backendAvailable);
     _syncAdsAndExpiryTimer();
     await _clearOfflinePassCache();
 
-    if (isBackendSupported) {
+    if (isBackendSupported && generation == _sessionGeneration &&
+        FirebaseAuth.instance.currentUser?.uid == uid) {
       if (_googleInitialized) {
         await GoogleSignIn.instance.signOut().catchError((Object _) {});
       }
-      await FirebaseAuth.instance.signOut();
+      if (generation == _sessionGeneration &&
+          FirebaseAuth.instance.currentUser?.uid == uid) {
+        await FirebaseAuth.instance.signOut();
+      }
     }
-
   }
 
   Future<void> refreshAccount({bool includeHistory = false}) async {
@@ -1156,40 +1189,242 @@ class AccountService {
     unawaited(_persistOfflinePassCache());
   }
 
-  Future<void> requestAccountDeletion() async {
+  bool get deletionUsesGoogle {
+    if (!isBackendSupported) return state.value.profile?.authProvider == 'google';
+    return FirebaseAuth.instance.currentUser?.providerData.any(
+      (provider) => provider.providerId == 'google.com',
+    ) ?? false;
+  }
+
+  Future<void> _reauthenticateForDeletion(String uid, String? password) async {
+    final google = deletionUsesGoogle;
+    if (!google && (password == null || password.isEmpty)) {
+      throw StateError('Enter your current password to verify your account.');
+    }
+    final override = debugDeletionReauthOverride;
+    if (override != null) return override(uid, google ? null : password);
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || user.uid != uid) {
+      throw StateError('Return to Profile and check the signed-in account.');
+    }
+    final AuthCredential credential;
+    if (google) {
+      await _ensureGoogleInitialized();
+      final GoogleSignInAccount selected;
+      try {
+        selected = await GoogleSignIn.instance.authenticate();
+      } on GoogleSignInException catch (error) {
+        if (isUserCanceledGoogleSignIn(error)) {
+          throw StateError('Verification canceled. Your account is unchanged.');
+        }
+        rethrow;
+      }
+      if (!user.providerData.any((provider) =>
+          provider.providerId == 'google.com' && provider.uid == selected.id)) {
+        throw StateError('Choose the Google account linked to this GameNest profile.');
+      }
+      final token = selected.authentication.idToken;
+      if (token == null || token.isEmpty) {
+        throw StateError('Google could not verify your account. Please try again.');
+      }
+      credential = GoogleAuthProvider.credential(idToken: token);
+    } else {
+      final email = user.email;
+      if (email == null || !user.providerData.any((p) => p.providerId == 'password')) {
+        throw StateError('Sign in again to verify your account.');
+      }
+      credential = EmailAuthProvider.credential(email: email, password: password!);
+    }
+    // Reauthenticate the current user without signing into a different profile.
+    final verified = await user.reauthenticateWithCredential(credential);
+    if (verified.user?.uid != uid || FirebaseAuth.instance.currentUser?.uid != uid) {
+      throw StateError('Account changed during verification. Start again from Profile.');
+    }
+    // Make the new Firebase auth_time available to the callable immediately.
+    await user.getIdToken(true);
+  }
+
+  // Only a timestamp is persisted. A restart may check the original UID,
+  // but it must never repeat the destructive request or reuse credentials.
+  String _deletionKey(String uid) => 'gamenest_pending_deletion_v1_$uid';
+
+  void _stopDeletionChecks() {
+    _deletionRetry?.cancel();
+    _deletionRetry = null;
+    _deletionLifecycle?.dispose();
+    _deletionLifecycle = null;
+    _deletionCheck = null;
+    _retryDelaySeconds = 5;
+    final uid = state.value.signedInUid;
+    if (uid != null) unawaited(_forgetDeletion(uid));
+  }
+
+  Future<void> _forgetDeletion(String uid) async {
+    try {
+      final key = _deletionKey(uid);
+      if (_storage?.containsKey(key) == true) await _storage!.remove(key);
+    } catch (_) {
+      // A stale marker can only cause a read-only check on next launch.
+    }
+  }
+
+  void _restoreDeletionCheck(String uid) {
+    if (_storage?.getInt(_deletionKey(uid)) == null) return;
+    _beginDeletionCheck();
+    unawaited(checkPendingDeletion());
+  }
+
+  void _beginDeletionCheck() {
+    state.value = state.value.copyWith(deletionPending: true);
+    _deletionLifecycle ??= AppLifecycleListener(
+      onResume: () => unawaited(checkPendingDeletion()),
+      onPause: () => _deletionRetry?.cancel(),
+    );
+  }
+
+  /// A null result means Firebase still has the account after the callable
+  /// had time to finish. No failed network request proves deletion.
+  Future<AccountDeletionResult?> checkPendingDeletion() {
+    final account = state.value;
+    final uid = account.signedInUid;
+    if (!account.deletionPending || uid == null) return Future.value();
+    final existing = _deletionCheck;
+    if (existing != null) return existing;
+    _deletionRetry?.cancel();
+    final generation = _sessionGeneration;
+    final check = _reloadDeletionStatus(uid, generation);
+    _deletionCheck = check;
+    return check.whenComplete(() {
+      if (identical(_deletionCheck, check)) _deletionCheck = null;
+    });
+  }
+
+  Future<AccountDeletionResult?> _reloadDeletionStatus(String uid, int generation) async {
+    final reload = debugDeletionReloadOverride;
+    bool sameUser() => generation == _sessionGeneration &&
+        state.value.signedInUid == uid &&
+        (reload != null || FirebaseAuth.instance.currentUser?.uid == uid);
+    try {
+      if (await ConnectivityHelper.hasInternet() && sameUser()) {
+        await (reload != null ? reload(uid) : FirebaseAuth.instance.currentUser!.reload())
+            .timeout(const Duration(seconds: 8));
+        if (!sameUser()) return AccountDeletionResult.signedOut;
+        // A lost response may precede the server's first write. Do not
+        // discard the marker on a successful reload during that interval.
+        final started = _storage?.getInt(_deletionKey(uid)) ?? 0;
+        final age = DateTime.now().millisecondsSinceEpoch - started;
+        if (age >= const Duration(minutes: 1).inMilliseconds || age < 0) {
+          _stopDeletionChecks();
+          state.value = state.value.copyWith(deletionPending: false);
+          return null;
+        }
+      }
+    } on FirebaseAuthException catch (error) {
+      final deleted = error.code == 'user-not-found';
+      if (deleted || error.code == 'user-token-expired' ||
+          error.code == 'invalid-user-token' || error.code == 'user-disabled') {
+        // Android may have already signed out during reload. Never sign out
+        // a replacement session, or equate expired credentials with deletion.
+        if (generation == _sessionGeneration && state.value.signedInUid == uid &&
+            (sameUser() || FirebaseAuth.instance.currentUser == null)) {
+          await signOut();
+        }
+        return deleted && !state.value.isSignedIn
+            ? AccountDeletionResult.deleted
+            : AccountDeletionResult.signedOut;
+      }
+    } on Exception {
+      // Timeout or transport failure. Keep the original session and marker.
+    }
+    if (!sameUser()) return AccountDeletionResult.signedOut;
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
+      return AccountDeletionResult.pending;
+    }
+    _deletionRetry = Timer(Duration(seconds: _retryDelaySeconds), () {
+      unawaited(checkPendingDeletion());
+    });
+    _retryDelaySeconds = min(_retryDelaySeconds * 2, 120);
+    return AccountDeletionResult.pending;
+  }
+
+  Future<AccountDeletionResult> requestAccountDeletion({
+    required String expectedUid,
+    String? password,
+    bool Function()? stillConfirmed,
+  }) async {
     final override = debugRequestDeletionOverride;
     if (override == null && !isBackendSupported) {
       throw StateError('Firebase backend is unavailable in this runtime.');
     }
     final uid = state.value.signedInUid;
-    if (uid == null) throw StateError('Sign in again to delete your account.');
+    if (uid == null || uid != expectedUid) {
+      throw StateError('Return to Profile and check the signed-in account.');
+    }
+    final generation = _sessionGeneration;
+    bool sameSession() => generation == _sessionGeneration &&
+        state.value.signedInUid == uid &&
+        (override != null || FirebaseAuth.instance.currentUser?.uid == uid);
     if (!await ConnectivityHelper.hasInternet()) {
       throw StateError('Connect to the internet to delete your account.');
     }
-    if (state.value.signedInUid != uid || _deletingUid != null) {
+    if (!sameSession() || _deletingUid != null || state.value.deletionPending ||
+        stillConfirmed?.call() == false) {
       throw StateError('Return to Profile and check the signed-in account.');
     }
     _deletingUid = uid;
     state.value = state.value.copyWith(busy: true, clearError: true);
     try {
-      final data = override != null
-          ? await override()
-          : (await _functions
-                .httpsCallable('requestAccountDeletion')
-                .call<Map<String, dynamic>>(<String, dynamic>{
-                  'confirmationPhrase': 'delete',
-                  'acknowledgedPermanentLoss': true,
-                })).data;
+      await _reauthenticateForDeletion(uid, password);
+      if (!sameSession() || stillConfirmed?.call() == false) {
+        throw StateError('Verification interrupted. Start again from Profile.');
+      }
+      _storage ??= await SharedPreferences.getInstance();
+      if (!sameSession() || stillConfirmed?.call() == false) {
+        throw StateError('Verification interrupted. Start again from Profile.');
+      }
+      final saved = await _storage!.setInt(
+        _deletionKey(uid), DateTime.now().millisecondsSinceEpoch,
+      );
+      if (!saved || !sameSession() || stillConfirmed?.call() == false) {
+        await _forgetDeletion(uid);
+        throw StateError('Could not start deletion. Try again from Profile.');
+      }
+      final Map<String, dynamic> data;
+      try {
+        data = override != null
+            ? await override()
+            : (await _functions
+                  .httpsCallable('requestAccountDeletion')
+                  .call<Map<String, dynamic>>(<String, dynamic>{
+                    'confirmationPhrase': 'delete',
+                    'acknowledgedPermanentLoss': true,
+                    'expectedUid': uid,
+                  })).data;
+      } catch (error) {
+        if (!sameSession()) return AccountDeletionResult.signedOut;
+        if (error is FirebaseFunctionsException && const {
+          'unauthenticated', 'permission-denied', 'invalid-argument', 'not-found',
+        }.contains(error.code)) {
+          await _forgetDeletion(uid);
+          rethrow;
+        }
+        _beginDeletionCheck();
+        return await checkPendingDeletion() ?? (throw StateError(
+          'Your account still exists. Start again from Profile to delete it.',
+        ));
+      }
       if (data['deleted'] != true) {
+        await _forgetDeletion(uid);
         throw StateError('Account deletion could not be confirmed. Please retry.');
       }
-      if (state.value.signedInUid == uid) await signOut();
+      if (!sameSession() && state.value.isSignedIn) {
+        return AccountDeletionResult.signedOut;
+      }
+      if (sameSession()) await signOut();
+      return AccountDeletionResult.deleted;
     } catch (err) {
       if (err is FirebaseFunctionsException && err.code == 'unauthenticated') {
-        throw StateError('Sign in again and retry. Account deletion could not be confirmed.');
-      }
-      if (state.value.signedInUid == uid) {
-        state.value = state.value.copyWith(lastError: friendlyErrorMessage(err));
+        throw StateError('Verification expired. Verify your identity again to delete your account.');
       }
       rethrow;
     } finally {
@@ -1322,6 +1557,10 @@ class AccountService {
           return 'An account already exists with this email using another sign-in method. Sign in with Email & Password instead.';
         case 'user-disabled':
           return 'This account has been disabled.';
+        case 'user-mismatch':
+          return 'Choose the Google account linked to this GameNest profile.';
+        case 'requires-recent-login':
+          return 'Please verify your identity again.';
       }
       final msg = error.message?.trim() ?? '';
       return msg.isNotEmpty ? msg : 'Authentication failed (${error.code}).';
@@ -1366,12 +1605,23 @@ class AccountService {
 
   @visibleForTesting
   void setStateForTest(AccountSnapshot snapshot) {
+    if (state.value.signedInUid != snapshot.signedInUid && state.value.deletionPending) {
+      _stopDeletionChecks();
+      _sessionGeneration++;
+    }
     state.value = snapshot;
     _syncAdsAndExpiryTimer();
   }
 
   @visibleForTesting
+  Future<void> restoreDeletionCheckForTest() async {
+    _storage = await SharedPreferences.getInstance();
+    _restoreDeletionCheck(state.value.signedInUid!);
+  }
+
+  @visibleForTesting
   void resetForTest() {
+    _storage = null;
     _detachUserSession();
     debugSignInWithEmailOverride = null;
     debugSignUpWithEmailOverride = null;
@@ -1382,6 +1632,8 @@ class AccountService {
     debugSpendCoinsOverride = null;
     debugDebitTransport = null;
     debugRequestDeletionOverride = null;
+    debugDeletionReauthOverride = null;
+    debugDeletionReloadOverride = null;
     debugVerifyPlayPurchaseOverride = null;
     _deletingUid = null;
     _provisioningFuture = null;

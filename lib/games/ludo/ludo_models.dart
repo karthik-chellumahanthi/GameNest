@@ -17,8 +17,8 @@ enum GameStatus { setup, rolling, moving, gameOver }
 /// A coin's lifecycle:
 ///  - base: sitting in the home yard, not yet on the board (needs a 6)
 ///  - onPath: traveling the shared 52-cell track
-///  - homeStretch: on its own private 6-cell colored corridor
-///  - finished: reached the center, done
+///  - homeStretch: on its own private 5-cell colored corridor
+///  - finished: reached its own colored triangle
 enum CoinState { base, onPath, homeStretch, finished }
 
 extension PlayerColorX on PlayerColorEnum {
@@ -42,8 +42,8 @@ extension PlayerColorX on PlayerColorEnum {
 /// A single coin (pawn). `pathIndex` is a *local* step counter:
 ///   -1            -> still in base (home yard)
 ///   0..50         -> on the shared 52-cell track (51 steps used)
-///   51..56        -> on this color's private 6-cell home stretch
-///   57            -> finished (reached center)
+///   51..55        -> on this color's private home stretch
+///   56            -> finished (inside this color's triangle)
 class LudoCoin {
   LudoCoin({
     required this.id,
@@ -59,13 +59,13 @@ class LudoCoin {
 
   CoinState get state {
     if (pathIndex == -1) return CoinState.base;
-    if (pathIndex == 57) return CoinState.finished;
+    if (isFinished) return CoinState.finished;
     if (pathIndex >= 51) return CoinState.homeStretch;
     return CoinState.onPath;
   }
 
   bool get isAtBase => pathIndex == -1;
-  bool get isFinished => pathIndex == 57;
+  bool get isFinished => pathIndex == LudoPaths.totalSteps;
 
   /// The absolute cell on the shared track (0-51), or null if the coin is
   /// not currently on the shared track (i.e. it's at base, in its private
@@ -157,8 +157,7 @@ class LudoPaths {
         startIndex.values.contains(globalIndex);
   }
 
-  /// Each color's private 6-cell home stretch, ordered from the entrance
-  /// (just off the shared track) to the cell just before the center.
+  /// Five private lane squares followed by the goal in that color's triangle.
   static final Map<PlayerColorEnum, List<List<int>>> homeStretch = {
     PlayerColorEnum.red: [
       [1, 7], [2, 7], [3, 7], [4, 7], [5, 7], [6, 7],
@@ -173,8 +172,6 @@ class LudoPaths {
       [7, 13], [7, 12], [7, 11], [7, 10], [7, 9], [7, 8],
     ],
   };
-
-  static const List<int> center = [7, 7];
 
   /// Base-slot centers in grid units, measured from the board's top left.
   static final Map<PlayerColorEnum, List<List<int>>> baseSlots = {
@@ -201,14 +198,11 @@ class LudoPaths {
         final globalIdx = coin.globalTrackIndex!;
         return sharedTrack[globalIdx];
       case CoinState.homeStretch:
-        final localHomeIdx = coin.pathIndex - 51; // 0-5
-        return homeStretch[coin.color]![localHomeIdx];
       case CoinState.finished:
-        return center;
+        return homeStretch[coin.color]![coin.pathIndex - 51];
     }
   }
 
-  /// Total steps a coin must take from leaving base to reaching the
-  /// center (used for dice-move validation: cannot overshoot).
-  static const int totalSteps = 57; // 0..56 movement + landing on 57 = home
+  /// An exact roll from the start square (index 0) ends at the triangle.
+  static const int totalSteps = 56;
 }

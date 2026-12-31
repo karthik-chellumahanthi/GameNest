@@ -45,7 +45,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _requestedHistoryUid = null;
       return;
     }
-    if (account.profile == null || _requestedHistoryUid == account.signedInUid) return;
+    if (account.deletionPending || account.profile == null || _requestedHistoryUid == account.signedInUid) return;
     _requestedHistoryUid = account.signedInUid;
     unawaited(AccountService.instance.ensureHistoryLoaded());
   }
@@ -59,12 +59,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _confirmSignOut() async {
+    final account = AccountService.instance.state.value;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Log out?'),
-        content: const Text(
-          'You can continue playing all games as a guest, and sign back in anytime to restore your Ad-Free Pass and Virtual Coins.',
+          content: Text(
+            account.deletionPending
+                ? 'Logging out stops status checks on this device. Any deletion already accepted by GameNest will still finish.'
+                : 'You can continue playing all games as a guest, and sign back in anytime to restore your Ad-Free Pass and Virtual Coins.',
         ),
         actions: [
           TextButton(
@@ -78,20 +81,37 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ],
       ),
     );
-    if (confirmed == true) {
+    if (confirmed == true && account.signedInUid == AccountService.instance.state.value.signedInUid) {
       await AccountService.instance.signOut();
     }
   }
 
   Future<void> _startDeleteFlow() async {
-    final deleted = await launchAccountDeletionFlow(context);
-    if (deleted && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Your account has been permanently deleted.'),
-        ),
-      );
+    final result = await launchAccountDeletionFlow(context);
+    if (result != null) _showDeletionStatus(result);
+  }
+
+  Future<void> _checkDeletion() async {
+    final result = await AccountService.instance.checkPendingDeletion();
+    _showDeletionStatus(result);
+  }
+
+  void _showDeletionStatus(AccountDeletionResult? result) {
+    if (!mounted) return;
+    if (AccountService.instance.state.value.isSignedIn &&
+        (result == AccountDeletionResult.deleted ||
+            result == AccountDeletionResult.signedOut)) {
+      return;
     }
+    final message = switch (result) {
+      AccountDeletionResult.deleted => 'Your account has been permanently deleted.',
+      AccountDeletionResult.pending => 'Deletion is unconfirmed. We’ll check again automatically.',
+      AccountDeletionResult.signedOut => 'Your session ended. We couldn’t confirm deletion.',
+      null => 'Your account still exists. You can request deletion again.',
+    };
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -107,7 +127,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
           builder: (context, account, _) => Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 600),
-              child: account.isSignedIn
+              child: account.deletionPending
+                  ? SingleChildScrollView(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.hourglass_top_rounded, size: 40),
+                          const SizedBox(height: 16),
+                          Text('Checking account deletion',
+                              style: Theme.of(context).textTheme.titleLarge,
+                              textAlign: TextAlign.center),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'We haven’t received confirmation yet. GameNest will check again when you’re online. You can leave this screen.',
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 20),
+                          FilledButton.icon(
+                            onPressed: _checkDeletion,
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Check status'),
+                          ),
+                          TextButton(onPressed: _confirmSignOut, child: const Text('Log Out')),
+                        ],
+                      ),
+                    )
+                  : account.isSignedIn
                   ? _SignedInProfileBody(
                       account: account,
                       onCopyCode: _copyAccountCode,

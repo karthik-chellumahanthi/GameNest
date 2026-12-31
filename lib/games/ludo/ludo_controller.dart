@@ -48,6 +48,7 @@ class LudoController extends ChangeNotifier {
 
   Map<String, dynamic> snapshot() => {
     'team': teamMode,
+    'finishStep': LudoPaths.totalSteps,
     'types': [for (final p in players) p.type.name],
     'positions': [for (final p in players) for (final c in p.coins) c.pathIndex],
     'turn': currentPlayerIndex, 'die': diceValue, 'rolled': diceRolledThisTurn,
@@ -60,15 +61,18 @@ class LudoController extends ChangeNotifier {
       [for (final t in data['types'] as List) PlayerType.values.byName(t as String)],
       teamMode: data['team'] as bool,
     );
+    // Older matches used one extra step from the triangle into the center.
+    final savedFinish = data['finishStep'] as int? ?? 57;
     final positions = List<int>.from(data['positions'] as List);
     if (positions.length != 4 * match.players.length ||
-        positions.any((v) => v < -1 || v > 57)) {
+        (savedFinish != LudoPaths.totalSteps && savedFinish != 57) ||
+        positions.any((v) => v < -1 || v > savedFinish)) {
       throw const FormatException('Invalid Ludo positions');
     }
     int i = 0;
     for (final player in match.players) {
       for (final coin in player.coins) {
-        coin.pathIndex = positions[i++];
+        coin.pathIndex = min(positions[i++], LudoPaths.totalSteps);
       }
     }
     match.currentPlayerIndex = data['turn'] as int;
@@ -79,11 +83,24 @@ class LudoController extends ChangeNotifier {
     match._humanRolls = data['humanRolls'] as int;
     match._nextOfferRoll = data['nextOffer'] as int;
     match._checkWinConditions();
-    if (match.status == GameStatus.gameOver || match.currentPlayer.hasWon ||
+    if (match.currentPlayerIndex < 0 || match.currentPlayerIndex >= match.players.length ||
         match.diceValue < 1 || match.diceValue > 6 ||
         match.consecutiveSixes < 0 || match.consecutiveSixes > 2 ||
         match._humanRolls < 0 || match._nextOfferRoll < 0) {
       throw const FormatException('Invalid Ludo turn');
+    }
+    if (match.status == GameStatus.gameOver || match.currentPlayer.hasWon) {
+      if (savedFinish == LudoPaths.totalSteps) {
+        throw const FormatException('Invalid Ludo turn');
+      }
+      // A fourth coin already on its triangle can now win the match or
+      // finish this player's part of a team game.
+      if (match.status == GameStatus.gameOver) {
+        match.diceRolledThisTurn = false;
+      } else {
+        match._advanceTurn(grantExtraRoll: false);
+      }
+      return match;
     }
     if (match.diceRolledThisTurn) {
       match.status = GameStatus.moving;
@@ -203,17 +220,7 @@ class LudoController extends ChangeNotifier {
         if (dice == 6) moves.add(coin.id);
         continue;
       }
-      final target = coin.pathIndex + dice;
-      if (target <= LudoPaths.totalSteps - 1) {
-        // totalSteps-1 == 56 is the last valid index (57 would overshoot
-        // by convention here; landing exactly on 56 -> next section marks
-        // it finished). We treat pathIndex 56 as the final home stretch
-        // cell and require an exact roll to step onto "finished" (57).
-        moves.add(coin.id);
-      } else if (target == LudoPaths.totalSteps) {
-        moves.add(coin.id); // exact roll to finish
-      }
-      // else: overshoot, illegal move for this coin.
+      if (coin.pathIndex + dice <= LudoPaths.totalSteps) moves.add(coin.id);
     }
     return moves;
   }
@@ -229,25 +236,16 @@ class LudoController extends ChangeNotifier {
     final player = currentPlayer;
     final coin = player.coins.firstWhere((c) => c.id == coinId);
 
-    bool reachedHomeThisMove = false;
-
     if (coin.isAtBase) {
       coin.pathIndex = 0; // steps onto its own start square
     } else {
       coin.pathIndex += diceValue;
-      if (coin.pathIndex == LudoPaths.totalSteps) {
-        coin.pathIndex = 57; // finished sentinel used by CoinState.finished
-        reachedHomeThisMove = true;
-      }
     }
 
-    lastCapture = null;
-    if (!reachedHomeThisMove) {
-      lastCapture = _resolveCaptures(player, coin);
-    }
+    lastCapture = coin.isFinished ? null : _resolveCaptures(player, coin);
 
     final rolledSix = diceValue == 6;
-    final bonusTurn = rolledSix || reachedHomeThisMove;
+    final bonusTurn = rolledSix || coin.isFinished;
 
     _checkWinConditions();
 
@@ -268,7 +266,7 @@ class LudoController extends ChangeNotifier {
 
   /// Applies capture / team-stacking rules after `coin` lands on its new
   /// cell. Only relevant while the coin is on the shared track (private
-  /// home stretches and the center are never contested).
+  /// home stretches and triangles are never contested).
   CaptureEvent? _resolveCaptures(LudoPlayer mover, LudoCoin coin) {
     final globalIdx = coin.globalTrackIndex;
     if (globalIdx == null) return null; // in home stretch, not shared
@@ -446,8 +444,7 @@ class LudoController extends ChangeNotifier {
       score += 15;
     } else {
       simCoin.pathIndex += diceValue;
-      if (simCoin.pathIndex >= LudoPaths.totalSteps) {
-        simCoin.pathIndex = 57;
+      if (simCoin.isFinished) {
         score += 200; // finishing is (almost) always best
         return score;
       }

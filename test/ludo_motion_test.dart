@@ -22,7 +22,7 @@ LudoController _rolled(
     bot ? PlayerType.bot : PlayerType.human,
     PlayerType.human,
   ], teamMode: false);
-  final other = finishing ? 57 : -1;
+  final other = finishing ? LudoPaths.totalSteps : -1;
   final data = {
     ...game.snapshot(),
     'positions': [red, other, other, other, yellow, -1, -1, -1],
@@ -169,7 +169,7 @@ void main() {
   });
 
   test(
-    'all four colors follow the track, home lane and center one square at a time',
+    'all four colors follow the track and home lane to their own triangle',
     () {
       final match = LudoController.match(
         List.filled(4, PlayerType.human),
@@ -178,7 +178,7 @@ void main() {
       addTearDown(match.dispose);
       for (final player in match.players) {
         final coin = player.coins.first;
-        for (var from = 0; from <= 51; from++) {
+        for (var from = 0; from + 6 <= LudoPaths.totalSteps; from++) {
           coin.pathIndex = from;
           final before = LudoLayout(match);
           coin.pathIndex += 6;
@@ -195,7 +195,13 @@ void main() {
           }
           expect(coin.pathIndex, from + 6);
         }
-        coin.pathIndex = -1;
+        expect(coin.isFinished, isTrue);
+        expect(LudoLayout.centerOf(coin), switch (player.color) {
+          PlayerColorEnum.red => const Offset(6.5, 7.5),
+          PlayerColorEnum.green => const Offset(7.5, 6.5),
+          PlayerColorEnum.yellow => const Offset(8.5, 7.5),
+          PlayerColorEnum.blue => const Offset(7.5, 8.5),
+        });
       }
     },
   );
@@ -376,16 +382,17 @@ void main() {
     },
   );
 
-  testWidgets('the win dialog waits until the last coin reaches the center', (
+  testWidgets('the win dialog waits until the last coin reaches its triangle', (
     tester,
   ) async {
-    await _mount(tester, _rolled(54, 3, finishing: true));
+    await _mount(tester, _rolled(53, 3, finishing: true));
     await tester.tap(find.byKey(red));
     await tester.pump();
     await tester.pump(step * 2);
-    _at(tester, red, 6.5, 7.5);
+    _at(tester, red, 5.5, 7.5);
     expect(find.text('Player A wins the game!'), findsNothing);
     await tester.pumpAndSettle();
+    expect((_center(tester, red) - const Offset(6.5, 7.5)).distance, lessThan(.2));
     expect(find.text('Player A wins the game!'), findsOneWidget);
   });
 }

@@ -221,7 +221,7 @@ void main() {
         ...match.snapshot(),
         'rolled': true,
         'die': 1,
-        'positions': [57, 57, 57, 56, -1, -1, -1, -1],
+        'positions': [56, 56, 56, 55, -1, -1, -1, -1],
       });
       await LudoSave(await SharedPreferences.getInstance()).write(lastMove);
       await open(tester, 'ludo');

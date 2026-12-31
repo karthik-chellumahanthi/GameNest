@@ -216,7 +216,7 @@ const gameGuides = <String, GameGuide>{
     ],
   ),
   'ludo': GameGuide(
-    'Race all four coins from your starting yard along the track, through your coloured home lane and into the center.',
+    'Race all four coins from your starting yard along the track, through your home lane and into your coloured triangle.',
     [
       (
         'Roll and choose',
@@ -228,7 +228,7 @@ const gameGuides = <String, GameGuide>{
       ),
       (
         'Reach home exactly',
-        'In your colour’s final lane, count the spaces to the center. A coin three steps away can finish on a three. A four must go to another eligible coin. A six or reaching home normally grants another roll. A third consecutive six ends the extra rolls.',
+        'Count the spaces to your coloured triangle. A coin three steps away can finish on a three. A four must go to another eligible coin. A six or reaching home normally grants another roll. A third consecutive six ends the extra rolls.',
       ),
       (
         'Release coins in solo play',

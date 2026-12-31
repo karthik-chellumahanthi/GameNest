@@ -5,6 +5,7 @@ import 'package:game_nest/core/utils/connectivity_helper.dart';
 import 'package:game_nest/core/utils/dialog_helper.dart';
 import 'package:game_nest/core/widgets/gameplay_banner_space.dart';
 import 'package:game_nest/models/account_models.dart';
+import 'package:game_nest/screens/account_deletion_flow.dart';
 import 'package:game_nest/screens/profile_screen.dart';
 import 'package:game_nest/screens/store_screen.dart';
 import 'package:game_nest/services/account_service.dart';
@@ -16,6 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 UserAccountProfile _sampleProfile({
   int coinBalance = 25,
+  String authProvider = 'password',
   AdFreePassState pass = AdFreePassState.empty,
 }) {
   return UserAccountProfile(
@@ -23,7 +25,7 @@ UserAccountProfile _sampleProfile({
     accountCode: '4920184732',
     email: 'player@gamenest.app',
     displayName: 'Karthik',
-    authProvider: 'password',
+    authProvider: authProvider,
     coinBalance: coinBalance,
     totalCoinsPurchased: 100,
     totalCoinsSpent: 75,
@@ -351,16 +353,100 @@ void main() {
   test('account deletion requires explicit server confirmation', () async {
     final service = AccountService.instance;
     service.setStateForTest(const AccountSnapshot(signedInUid: 'a'));
+    service.debugDeletionReauthOverride = (_, _) async {};
+    Future<void> submit() =>
+        service.requestAccountDeletion(expectedUid: 'a', password: 'test');
     for (final code in ['unauthenticated', 'not-found']) {
       service.debugRequestDeletionOverride = () async =>
           throw FirebaseFunctionsException(code: code, message: 'Rejected');
-      await expectLater(service.requestAccountDeletion(), throwsA(anything));
+      await expectLater(
+        submit(),
+        code == 'unauthenticated'
+            ? throwsStateError
+            : throwsA(isA<FirebaseFunctionsException>()),
+      );
       expect(service.state.value.signedInUid, 'a');
       expect(service.state.value.busy, isFalse);
     }
     service.debugRequestDeletionOverride = () async => {'deleted': false};
-    await expectLater(service.requestAccountDeletion(), throwsStateError);
+    await expectLater(submit(), throwsStateError);
     expect(service.state.value.signedInUid, 'a');
+  });
+
+  test('an absent password, account change or closed screen cancels deletion', () async {
+    final service = AccountService.instance;
+    const account = AccountSnapshot(signedInUid: 'a');
+    service.setStateForTest(account);
+    var calls = 0;
+    service.debugRequestDeletionOverride = () async {
+      calls++;
+      return {'deleted': true};
+    };
+    service.debugDeletionReauthOverride = (_, _) async {
+      service.setStateForTest(const AccountSnapshot(signedInUid: 'b'));
+    };
+    await expectLater(service.requestAccountDeletion(expectedUid: 'a'), throwsStateError);
+    expect(service.state.value.signedInUid, 'a');
+    await expectLater(service.requestAccountDeletion(expectedUid: 'a', password: 'x'), throwsStateError);
+    expect(service.state.value.signedInUid, 'b');
+    await expectLater(service.requestAccountDeletion(expectedUid: 'a', password: 'x'), throwsStateError);
+    service.setStateForTest(account);
+    var visible = true;
+    service.debugDeletionReauthOverride = (_, _) async => visible = false;
+    await expectLater(service.requestAccountDeletion(
+      expectedUid: 'a', password: 'x', stillConfirmed: () => visible,
+    ), throwsStateError);
+    expect(calls, 0);
+    expect(service.state.value.busy, isFalse);
+  });
+
+  testWidgets('Google deletion stops on cancellation and accepts a verified retry', (tester) async {
+    final service = AccountService.instance;
+    final account = AccountSnapshot(
+      initialized: true,
+      signedInUid: 'uid_test_1',
+      profile: _sampleProfile(authProvider: 'google'),
+    );
+    service.setStateForTest(account);
+    var verified = false;
+    var deleted = false;
+    service.debugDeletionReauthOverride = (uid, password) async {
+      expect(uid, account.signedInUid);
+      expect(password, isNull);
+      if (!verified) throw StateError('Verification canceled.');
+    };
+    service.debugRequestDeletionOverride = () async {
+      deleted = true;
+      return {'deleted': true};
+    };
+    await tester.pumpWidget(MaterialApp(home: Builder(
+      builder: (context) => Scaffold(body: TextButton(
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute<AccountDeletionResult>(
+          builder: (_) => DeletionPermanentNoticeStepScreen(account: account),
+        )),
+        child: const Text('Open'),
+      )),
+    )));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    final button = find.text('Verify with Google and delete');
+    await tester.scrollUntilVisible(button, 120);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(deleted, isFalse);
+    expect(find.text('Verification canceled.'), findsOneWidget);
+    verified = true;
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(deleted, isTrue);
+    expect(service.state.value.isSignedIn, isFalse);
+    expect(find.text('Open'), findsOneWidget);
   });
 
   testWidgets('Store guest tap opens auth gate with Google, Email, and Forgot Password', (
@@ -501,6 +587,10 @@ void main() {
       );
 
       var accountDeleted = false;
+      AccountService.instance.debugDeletionReauthOverride = (uid, password) async {
+        expect(uid, 'uid_test_1');
+        if (password != 'correct password') throw StateError('Incorrect password.');
+      };
       AccountService.instance.debugRequestDeletionOverride = () async {
         accountDeleted = true;
         return {'deleted': true};
@@ -543,7 +633,25 @@ void main() {
       expect(find.textContaining('prevent duplicate claims'), findsOneWidget);
       expect(find.textContaining('48'), findsNothing);
       final confirmDeleteBtn = find.text('Delete Account Permanently');
-      await tester.scrollUntilVisible(confirmDeleteBtn, 120);
+      final password = find.widgetWithText(TextField, 'Current password');
+      final list = find.descendant(
+        of: find.byType(ListView),
+        matching: find.byType(Scrollable),
+      ).first;
+      await tester.scrollUntilVisible(password, 120, scrollable: list);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(password).obscureText, isTrue);
+      await tester.enterText(password, 'wrong');
+      await tester.scrollUntilVisible(confirmDeleteBtn, 120, scrollable: list);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(confirmDeleteBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(confirmDeleteBtn);
+      await tester.pumpAndSettle();
+      expect(accountDeleted, isFalse);
+      expect(find.text('Incorrect password.'), findsOneWidget);
+      expect(tester.widget<TextField>(password).controller!.text, isEmpty);
+      await tester.enterText(password, 'correct password');
       await tester.ensureVisible(confirmDeleteBtn);
       await tester.pumpAndSettle();
       await tester.tap(confirmDeleteBtn);

@@ -57,6 +57,81 @@ List<LudoPlayer> _twoHumanPlayers() => [
 void main() {
   configureRewardTests();
   group('LudoController rules', () {
+    test('the triangle grants a bonus roll and a larger roll overshoots', () {
+      final game = LudoController.match([
+        PlayerType.bot,
+        PlayerType.human,
+      ], teamMode: false);
+      addTearDown(game.dispose);
+      final turn = {
+        ...game.snapshot(),
+        'positions': [10, 55, 56, -1, -1, -1, -1, -1],
+        'rolled': true,
+      };
+      final exact = LudoController.restore({...turn, 'die': 1});
+      addTearDown(exact.dispose);
+      expect(exact.chooseBotMove(), 'red_1');
+      exact.playCoin('red_1');
+      expect(exact.currentPlayerIndex, 0);
+      expect(exact.extraTurnPending, isTrue);
+      expect(exact.currentPlayer.finishedCount, 2);
+      expect(exact.currentPlayer.coins[1].pathIndex, 56);
+
+      final overshoot = LudoController.restore({...turn, 'die': 2});
+      addTearDown(overshoot.dispose);
+      expect(overshoot.validMoveCoinIds, ['red_0']);
+      overshoot.playCoin('red_1');
+      expect(overshoot.currentPlayer.coins[1].pathIndex, 55);
+    });
+
+    test('old saves keep finished coins and count coins on the triangle', () {
+      final game = LudoController.match(
+        [PlayerType.human, PlayerType.human],
+        teamMode: false,
+      );
+      addTearDown(game.dispose);
+      final old = game.snapshot()..remove('finishStep');
+      final resumed = LudoController.restore({
+        ...old,
+        'positions': [57, 56, 55, -1, -1, -1, -1, -1],
+        'rolled': true,
+        'die': 1,
+      });
+      addTearDown(resumed.dispose);
+      expect(resumed.currentPlayer.finishedCount, 2);
+      expect(resumed.validMoveCoinIds, ['red_2']);
+      expect(resumed.snapshot()['positions'], [56, 56, 55, -1, -1, -1, -1, -1]);
+
+      final won = LudoController.restore({
+        ...old,
+        'positions': [57, 57, 57, 56, -1, -1, -1, -1],
+        'rolled': true,
+      });
+      addTearDown(won.dispose);
+      expect(won.status, GameStatus.gameOver);
+      expect(won.winnersOrder, ['A']);
+      expect(won.diceRolledThisTurn, isFalse);
+    });
+
+    test('a teammate already home in an old save passes to the next player', () {
+      final game = LudoController.match(
+        List.filled(4, PlayerType.human),
+        teamMode: true,
+      );
+      addTearDown(game.dispose);
+      final old = game.snapshot()..remove('finishStep');
+      final resumed = LudoController.restore({
+        ...old,
+        'positions': [57, 57, 57, 56, ...List.filled(12, -1)],
+        'rolled': true,
+      });
+      addTearDown(resumed.dispose);
+      expect(resumed.players.first.hasWon, isTrue);
+      expect(resumed.currentPlayerIndex, 1);
+      expect(resumed.status, GameStatus.rolling);
+      expect(resumed.diceRolledThisTurn, isFalse);
+    });
+
     test('solo release skips five human turns after cancellation', () {
       final players = [_twoHumanPlayers().first,
         LudoPlayer(id:'B', color:PlayerColorEnum.yellow, type:PlayerType.bot)];
@@ -77,7 +152,9 @@ void main() {
       expect(g.currentPlayer.coins.where((c)=>c.pathIndex==0).length,2);
       expect(g.releaseOfferCount,0);
       g.restart();
-      for(final c in g.currentPlayer.coins.take(3)) { c.pathIndex=57; }
+      for (final coin in g.currentPlayer.coins.take(3)) {
+        coin.pathIndex = LudoPaths.totalSteps;
+      }
       expect(g.releaseOfferCount,1);
       g.answerReleaseOffer(true);
       expect(g.currentPlayer.coins.last.pathIndex,0);
@@ -142,10 +219,10 @@ void main() {
     test('passTurnAfterNoMove advances turn even if a 6 has no valid moves', () {
       // Stub RNG returns 5 -> die roll 6.
       final players = _twoHumanPlayers();
-      // Player A: 3 coins finished, 1 coin 4 steps from home (53 + 6 = 59 > 57).
-      players[0].coins[0].pathIndex = 57;
-      players[0].coins[1].pathIndex = 57;
-      players[0].coins[2].pathIndex = 57;
+      // Player A has three finished coins and one three steps from home.
+      for (final coin in players[0].coins.take(3)) {
+        coin.pathIndex = LudoPaths.totalSteps;
+      }
       players[0].coins[3].pathIndex = 53;
 
       final controller = LudoController(

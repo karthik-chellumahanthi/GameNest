@@ -14,6 +14,7 @@ const { Timestamp } = admin.firestore;
 
 const PLAY_PACKAGE_NAME = 'com.karthik.gamenest';
 const PLAY_RTDN_TOPIC = 'gamenest-play-rtdn';
+const DELETE_AUTH_MAX_AGE_SECONDS = 5 * 60;
 
 /**
  * Canonical list of all 36 current GameNest game IDs
@@ -455,6 +456,17 @@ exports.spendCoins = onCall(async (request) => {
  */
 exports.requestAccountDeletion = onCall(async (request) => {
   const uid = requireUid(request);
+  // Only Firebase's signed auth_time proves recent sign-in. Token refresh
+  // alone changes iat, and must never authorize an old session.
+  const authTime = request.auth.token?.auth_time;
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(authTime) || authTime > now + 30 ||
+      now - authTime > DELETE_AUTH_MAX_AGE_SECONDS) {
+    throw new HttpsError('unauthenticated', 'Verify your identity again before deleting this account.');
+  }
+  if (request.data?.expectedUid !== undefined && request.data.expectedUid !== uid) {
+    throw new HttpsError('permission-denied', 'The signed-in account changed. Start again from Profile.');
+  }
   const phrase = request.data?.confirmationPhrase;
   const acknowledged = request.data?.acknowledgedPermanentLoss;
 
@@ -570,6 +582,7 @@ async function fetchVerifiedSubscription(
       throw new HttpsError(
         'not-found',
         'Subscription purchase token was not found in Google Play.',
+        { playStateUnconfirmed: code === 404 },
       );
     }
     if (code === 400) {
@@ -585,14 +598,17 @@ async function fetchVerifiedSubscription(
   }
 
   const lineItems = Array.isArray(sub?.lineItems) ? sub.lineItems : [];
-  const lineItem =
-    lineItems.find((item) => item?.productId === productId) || lineItems[0];
-  if (!lineItem || (productId && lineItem.productId !== productId)) {
+  // A new RTDN may have no subscription ID. Only accept a single matching
+  // subscription from the verified Play response, never a client-supplied SKU.
+  const matches = lineItems.filter((item) => PASS_CATALOG[item?.productId]?.isSubscription &&
+    (!productId || item.productId === productId));
+  if (matches.length !== 1) {
     throw new HttpsError(
       'invalid-argument',
       'Subscription productId does not match Google Play lineItems.',
     );
   }
+  const [lineItem] = matches;
 
   const obfuscatedAccountId =
     sub?.externalAccountIdentifiers?.obfuscatedExternalAccountId || null;
@@ -619,6 +635,7 @@ async function fetchVerifiedSubscription(
 
   return {
     productId: lineItem.productId,
+    owner: obfuscatedAccountId,
     status,
     entitled,
     startsAt,
@@ -650,6 +667,7 @@ async function fetchVerifiedOneTimeProduct(
       throw new HttpsError(
         'not-found',
         'Purchase token was not found in Google Play.',
+        { playStateUnconfirmed: code === 404 },
       );
     }
     throw new HttpsError(
@@ -658,11 +676,15 @@ async function fetchVerifiedOneTimeProduct(
     );
   }
 
+  if (prod?.productId && prod.productId !== productId) {
+    throw new HttpsError('invalid-argument', 'The product does not match Google Play.');
+  }
   // purchaseState: 0 = Purchased, 1 = Canceled, 2 = Pending
   if (prod?.purchaseState === 2) {
     throw new HttpsError(
       'failed-precondition',
       'Payment is still pending confirmation in Google Play.',
+      { playStateUnconfirmed: true },
     );
   }
   if (prod?.purchaseState !== 0) {
@@ -687,6 +709,7 @@ async function fetchVerifiedOneTimeProduct(
   const purchaseTimeMs = Number(prod?.purchaseTimeMillis || Date.now());
   return {
     productId: prod?.productId || productId,
+    owner: obfuscatedAccountId,
     orderId: prod?.orderId || null,
     purchaseTimeMs: Number.isFinite(purchaseTimeMs)
       ? purchaseTimeMs
@@ -694,6 +717,29 @@ async function fetchVerifiedOneTimeProduct(
     acknowledged: prod?.acknowledgementState === 1,
     consumed: prod?.consumptionState === 1,
   };
+}
+
+// The Android client sets the obfuscated account ID at checkout. A notification
+// cannot supply a UID itself. Only use the Play response or an existing owner.
+function verifiedOwner(expectedUid, playUid) {
+  const uid = expectedUid || playUid;
+  if (typeof uid !== 'string' || !uid || uid.length > 128 || uid.includes('/') ||
+      uid === '.' || uid === '..' || (playUid && uid !== playUid)) {
+    throw new HttpsError('permission-denied', 'Could not match this purchase to a GameNest account.');
+  }
+  return uid;
+}
+
+// A second delivery can race the app or a previous request whose response
+// was lost. Accept a failed finalization only if Play confirms it succeeded.
+async function finishPlayPurchase(finalize, alreadyDone) {
+  try {
+    await finalize();
+  } catch (error) {
+    if (!await alreadyDone()) {
+      throw new HttpsError('unavailable', 'Google Play could not finish this purchase yet.');
+    }
+  }
 }
 
 async function syncPassToUser({
@@ -704,7 +750,8 @@ async function syncPassToUser({
   return db.runTransaction(async (tx) => {
     const userData = await readLiveAccount(tx, userRef);
     const prior = (await tx.get(tokenRef)).data();
-    if (prior?.uid && prior.uid !== uid) {
+    if ((prior?.uid && prior.uid !== uid) ||
+        (prior?.productId && prior.productId !== passProduct.productId)) {
       throw new HttpsError('already-exists', 'This Google Play purchase is already claimed by another account.');
     }
     // Only Play-confirmed order IDs can establish a new billing cycle.
@@ -786,19 +833,28 @@ async function refreshSubscription({ publisher, uid, passProduct, purchaseToken,
   const tokenRef = db.collection('purchaseTokens').doc(tokenHash);
   for (let attempt = 0; ; attempt++) {
     const revision = (await tokenRef.get()).data()?.revision || 0;
-    const info = await fetchVerifiedSubscription(publisher, passProduct.productId, purchaseToken, uid);
+    const info = await fetchVerifiedSubscription(publisher, passProduct?.productId, purchaseToken, uid);
+    if (!uid && info.status === 'pending') {
+      throw new HttpsError('failed-precondition', 'Subscription pending confirmation.',
+        { playStateUnconfirmed: true });
+    }
+    const owner = verifiedOwner(uid, info.owner);
+    const plan = PASS_CATALOG[info.productId];
+    if (!uid && !info.entitled) return;
     try {
       const result = await syncPassToUser({
-        uid, passProduct, tokenHash, policy, info, revision,
+        uid: owner, passProduct: plan, tokenHash, policy, info, revision,
         revoked: revoked && !info.entitled,
       });
       if (result.granted && !info.acknowledged) {
-        await publisher.purchases.subscriptions.acknowledge({
+        await finishPlayPurchase(() => publisher.purchases.subscriptions.acknowledge({
           packageName: PLAY_PACKAGE_NAME,
-          subscriptionId: passProduct.productId,
+          subscriptionId: plan.productId,
           token: purchaseToken,
-          requestBody: { developerPayload: uid },
-        });
+          requestBody: { developerPayload: owner },
+        }), async () => (await fetchVerifiedSubscription(
+          publisher, plan.productId, purchaseToken, owner,
+        )).acknowledged);
       }
       return result;
     } catch (error) {
@@ -826,8 +882,8 @@ exports.verifyPlayPurchase = onCall(async (request) => {
       ? request.data.orderId.trim().slice(0, 128)
       : null;
 
-  const passProduct = PASS_CATALOG[productId] || null;
-  const coinProduct = COIN_CATALOG[productId] || null;
+  const passProduct = Object.hasOwn(PASS_CATALOG, productId) ? PASS_CATALOG[productId] : null;
+  const coinProduct = Object.hasOwn(COIN_CATALOG, productId) ? COIN_CATALOG[productId] : null;
   if (!passProduct && !coinProduct) {
     throw new HttpsError('invalid-argument', 'Unknown Play Billing productId.');
   }
@@ -859,22 +915,33 @@ exports.verifyPlayPurchase = onCall(async (request) => {
     );
   }
 
-  const policy = await ensurePassPolicyDoc();
-
   if (passProduct?.isSubscription) {
+    const policy = await ensurePassPolicyDoc();
     return refreshSubscription({ publisher, uid, passProduct, purchaseToken, tokenHash, policy });
   }
 
+  return fulfillOneTimePurchase({ publisher, expectedUid: uid, productId, purchaseToken, clientOrderId });
+});
+
+async function fulfillOneTimePurchase({ publisher, expectedUid, productId, purchaseToken, clientOrderId = null }) {
+  const passProduct = PASS_CATALOG[productId];
+  const coinProduct = COIN_CATALOG[productId];
   const productInfo = await fetchVerifiedOneTimeProduct(
     publisher,
     productId,
     purchaseToken,
-    uid,
+    expectedUid,
   );
+  const uid = verifiedOwner(expectedUid, productInfo.owner);
+  const tokenHash = hashPurchaseToken(purchaseToken);
+  const tokenRef = db.collection('purchaseTokens').doc(tokenHash);
+  const userRef = db.collection('users').doc(uid);
   const effectiveOrderId = productInfo.orderId || clientOrderId;
   const now = Timestamp.now();
+  const recheck = () => fetchVerifiedOneTimeProduct(publisher, productId, purchaseToken, uid);
 
   if (passProduct) {
+    const policy = await ensurePassPolicyDoc();
     const result = await syncPassToUser({
       uid, passProduct, tokenHash, policy,
       info: {
@@ -885,13 +952,13 @@ exports.verifyPlayPurchase = onCall(async (request) => {
       },
     });
 
-    if (!productInfo.acknowledged) {
-      await publisher.purchases.products.acknowledge({
+    if (result.granted && !productInfo.acknowledged) {
+      await finishPlayPurchase(() => publisher.purchases.products.acknowledge({
         packageName: PLAY_PACKAGE_NAME,
         productId,
         token: purchaseToken,
         requestBody: { developerPayload: uid },
-      });
+      }), async () => (await recheck()).acknowledged);
     }
 
     return result;
@@ -906,7 +973,7 @@ exports.verifyPlayPurchase = onCall(async (request) => {
     if (existingToken?.status === 'revoked') {
       throw new HttpsError('failed-precondition', 'This purchase has been revoked.');
     }
-    if (existingToken && existingToken.uid !== uid) {
+    if (existingToken && (existingToken.uid !== uid || existingToken.productId !== productId)) {
       throw new HttpsError(
         'already-exists',
         'This Google Play purchase token has already been claimed.',
@@ -918,7 +985,11 @@ exports.verifyPlayPurchase = onCall(async (request) => {
         productId,
         granted: true,
         alreadyGranted: true,
+        balanceAfter: userData.wallet?.coinBalance ?? 0,
       };
+    }
+    if (productInfo.consumed) {
+      throw new HttpsError('failed-precondition', 'Google Play already consumed this purchase.');
     }
 
     const wallet = userData.wallet || {};
@@ -985,15 +1056,15 @@ exports.verifyPlayPurchase = onCall(async (request) => {
   });
 
   if (!productInfo.consumed) {
-    await publisher.purchases.products.consume({
+    await finishPlayPurchase(() => publisher.purchases.products.consume({
       packageName: PLAY_PACKAGE_NAME,
       productId,
       token: purchaseToken,
-    });
+    }), async () => (await recheck()).consumed);
   }
 
   return result;
-});
+}
 
 function parsePubSubPayload(message) {
   if (message?.json && typeof message.json === 'object') {
@@ -1129,23 +1200,33 @@ async function processPlayNotification(payload) {
   if (payload.oneTimeProductNotification?.notificationType === 2) {
     return handleVoidedPurchaseRtdn(payload.oneTimeProductNotification);
   }
+  const product = payload.oneTimeProductNotification;
+  if (product?.notificationType === 1) {
+    if (payload.packageName !== PLAY_PACKAGE_NAME ||
+        typeof product.sku !== 'string' ||
+        !(Object.hasOwn(COIN_CATALOG, product.sku) || product.sku === PASS_CATALOG.ad_free_lifetime.productId)) return;
+    const purchaseToken = sanitizeShortId(product.purchaseToken, 'purchaseToken', 512);
+    const publisher = getAndroidPublisherClient();
+    if (!publisher) throw new HttpsError('unavailable', 'Play verification is unavailable.');
+    return fulfillOneTimePurchase({ publisher, productId: product.sku, purchaseToken });
+  }
   const notif = payload.subscriptionNotification;
   if (typeof notif?.purchaseToken !== 'string' || !notif.purchaseToken) return;
   const purchaseToken = notif.purchaseToken;
   const tokenHash = hashPurchaseToken(purchaseToken);
   const token = (await db.collection('purchaseTokens').doc(tokenHash).get()).data();
-  if (!token?.uid) return; // First verification will fetch the current state.
-  const passProduct = PASS_CATALOG[token.productId];
-  if (!passProduct?.isSubscription) return;
+  // A new subscription can arrive before the app receives the Play result.
+  // Fetch the authoritative plan and owner even without a token mapping.
+  if (!token?.uid && (payload.packageName !== PLAY_PACKAGE_NAME ||
+      ![1, 2, 4, 7].includes(notif.notificationType))) return;
+  const passProduct = token?.productId ? PASS_CATALOG[token.productId] : null;
+  if (token?.uid && !passProduct?.isSubscription) return;
 
   const publisher = getAndroidPublisherClient();
-  if (!publisher) {
-    console.warn('RTDN subscription sync disabled in this environment.');
-    return;
-  }
+  if (!publisher) throw new HttpsError('unavailable', 'Play verification is unavailable.');
   const policy = await ensurePassPolicyDoc();
   await refreshSubscription({
-    publisher, uid: token.uid, passProduct, purchaseToken, tokenHash, policy,
+    publisher, uid: token?.uid, passProduct, purchaseToken, tokenHash, policy,
     revoked: notif.notificationType === 12,
   });
 }
@@ -1153,9 +1234,20 @@ async function processPlayNotification(payload) {
 exports.handlePlayRtdn = onMessagePublished(
   { topic: PLAY_RTDN_TOPIC, retry: true },
   async (event) => {
+    let payload;
     try {
-      await processPlayNotification(parsePubSubPayload(event.data?.message));
+      payload = parsePubSubPayload(event.data?.message);
+      await processPlayNotification(payload);
     } catch (error) {
+      // A purchase notification can arrive before Play returns the completed
+      // payment. Retry only fresh purchase events, never failed ownership checks.
+      const purchased = payload?.oneTimeProductNotification?.notificationType === 1 ||
+        payload?.subscriptionNotification?.notificationType === 4;
+      const age = Date.now() - Number(payload?.eventTimeMillis);
+      if (purchased && error.details?.playStateUnconfirmed &&
+          age >= -60000 && age < 15 * 60000) {
+        throw new HttpsError('unavailable', 'Waiting for Google Play to confirm the payment.');
+      }
       const permanent = ['not-found', 'already-exists', 'invalid-argument', 'permission-denied', 'failed-precondition'];
       if (error instanceof SyntaxError || permanent.includes(error.code) ||
           [400, 401, 403, 404, 410].includes(error.response?.status)) {

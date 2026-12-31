@@ -2,26 +2,30 @@ import 'package:flutter/material.dart';
 
 import '../services/account_service.dart';
 
-/// Launches the 3-screen serious account deletion flow. Returns true if the
-/// account was permanently deleted.
-Future<bool> launchAccountDeletionFlow(BuildContext context) async {
-  final result = await Navigator.of(context).push<bool>(
-    MaterialPageRoute<bool>(
-      builder: (_) => const DeletionConfirmStepScreen(),
+/// A cancelled flow has no result. An interrupted request may still be pending.
+Future<AccountDeletionResult?> launchAccountDeletionFlow(
+  BuildContext context,
+) async {
+  final account = AccountService.instance.state.value;
+  if (!account.isSignedIn || account.deletionPending) return null;
+  return Navigator.of(context).push<AccountDeletionResult>(
+    MaterialPageRoute<AccountDeletionResult>(
+      builder: (_) => DeletionConfirmStepScreen(account: account),
     ),
   );
-  return result == true;
 }
 
 /// Step 1 of 3: Initial confirmation screen warning what account deletion affects.
 class DeletionConfirmStepScreen extends StatelessWidget {
-  const DeletionConfirmStepScreen({super.key});
+  const DeletionConfirmStepScreen({super.key, required this.account});
+
+  final AccountSnapshot account;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final snapshot = AccountService.instance.state.value;
+    final snapshot = account;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Delete Account (1 of 3)')),
@@ -63,7 +67,9 @@ class DeletionConfirmStepScreen extends StatelessWidget {
                         const Text('Deleting your account affects:'),
                         const SizedBox(height: 8),
                         const _BulletLine('Your unique 10-digit GameNest ID'),
-                        const _BulletLine('All Ad-Free Passes and purchase history'),
+                        const _BulletLine(
+                          'All Ad-Free Passes and purchase history',
+                        ),
                         const _BulletLine(
                           'All remaining Virtual Coins and transaction records',
                         ),
@@ -78,20 +84,22 @@ class DeletionConfirmStepScreen extends StatelessWidget {
                     foregroundColor: colors.onError,
                   ),
                   onPressed: () async {
-                    final completed = await Navigator.of(context).push<bool>(
-                      MaterialPageRoute<bool>(
-                        builder: (_) => const DeletionTypeWordStepScreen(),
-                      ),
-                    );
-                    if (completed == true && context.mounted) {
-                      Navigator.of(context).pop(true);
+                    final completed = await Navigator.of(context)
+                        .push<AccountDeletionResult>(
+                          MaterialPageRoute<AccountDeletionResult>(
+                            builder: (_) =>
+                                DeletionTypeWordStepScreen(account: account),
+                          ),
+                        );
+                    if (completed != null && context.mounted) {
+                      Navigator.of(context).pop(completed);
                     }
                   },
                   child: const Text('Continue to Delete'),
                 ),
                 const SizedBox(height: 10),
                 OutlinedButton(
-                  onPressed: () => Navigator.of(context).pop(false),
+                  onPressed: () => Navigator.of(context).pop(),
                   child: const Text('Cancel and Keep Account'),
                 ),
               ],
@@ -105,7 +113,9 @@ class DeletionConfirmStepScreen extends StatelessWidget {
 
 /// Step 2 of 3: Requires the user to type the word `delete` before continuing.
 class DeletionTypeWordStepScreen extends StatefulWidget {
-  const DeletionTypeWordStepScreen({super.key});
+  const DeletionTypeWordStepScreen({super.key, required this.account});
+
+  final AccountSnapshot account;
 
   @override
   State<DeletionTypeWordStepScreen> createState() =>
@@ -133,13 +143,14 @@ class _DeletionTypeWordStepScreenState
     }
     setState(() => _validationError = null);
 
-    final completed = await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
-        builder: (_) => const DeletionPermanentNoticeStepScreen(),
+    final completed = await Navigator.of(context).push<AccountDeletionResult>(
+      MaterialPageRoute<AccountDeletionResult>(
+        builder: (_) =>
+            DeletionPermanentNoticeStepScreen(account: widget.account),
       ),
     );
-    if (completed == true && mounted) {
-      Navigator.of(context).pop(true);
+    if (completed != null && mounted) {
+      Navigator.of(context).pop(completed);
     }
   }
 
@@ -192,7 +203,7 @@ class _DeletionTypeWordStepScreenState
                 ),
                 const SizedBox(height: 10),
                 OutlinedButton(
-                  onPressed: () => Navigator.of(context).pop(false),
+                  onPressed: () => Navigator.of(context).pop(),
                   child: const Text('Go Back'),
                 ),
               ],
@@ -207,7 +218,9 @@ class _DeletionTypeWordStepScreenState
 /// Step 3 of 3: Final permanent-loss acknowledgement + Google Play subscription
 /// reminder before immediate permanent deletion.
 class DeletionPermanentNoticeStepScreen extends StatefulWidget {
-  const DeletionPermanentNoticeStepScreen({super.key});
+  const DeletionPermanentNoticeStepScreen({super.key, required this.account});
+
+  final AccountSnapshot account;
 
   @override
   State<DeletionPermanentNoticeStepScreen> createState() =>
@@ -216,19 +229,39 @@ class DeletionPermanentNoticeStepScreen extends StatefulWidget {
 
 class _DeletionPermanentNoticeStepScreenState
     extends State<DeletionPermanentNoticeStepScreen> {
+  final _password = TextEditingController();
+  late final bool _google = AccountService.instance.deletionUsesGoogle;
   bool _submitting = false;
   String? _error;
 
+  @override
+  void dispose() {
+    _password.dispose();
+    super.dispose();
+  }
+
   Future<void> _submitDeletionRequest() async {
     if (_submitting) return;
+    final password = _google ? null : _password.text;
+    if (password != null && password.isEmpty) {
+      setState(() => _error = 'Enter your current password to continue.');
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    _password.clear();
     setState(() {
       _submitting = true;
       _error = null;
     });
     try {
-      await AccountService.instance.requestAccountDeletion();
+      final result = await AccountService.instance.requestAccountDeletion(
+        expectedUid: widget.account.signedInUid!,
+        password: password,
+        stillConfirmed: () =>
+            mounted && ModalRoute.isCurrentOf(context) == true,
+      );
       if (!mounted) return;
-      Navigator.of(context).pop(true);
+      Navigator.of(context).pop(result);
     } catch (err) {
       if (!mounted) return;
       setState(() {
@@ -243,100 +276,136 @@ class _DeletionPermanentNoticeStepScreenState
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Final Notice (3 of 3)')),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: colors.errorContainer,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Permanent Action Warning',
-                        style: theme.textTheme.titleLarge?.copyWith(
-                          color: colors.onErrorContainer,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        'Deleting your account immediately and permanently removes all Ad-Free Passes, Google Play purchases synced to this account, Virtual Coins, and your 10-digit Account ID. This action cannot be undone or recovered.',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: colors.onErrorContainer,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Card(
-                  child: Padding(
+    return PopScope(
+      canPop: !_submitting,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Final Notice (3 of 3)')),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: ListView(
+                padding: const EdgeInsets.all(20),
+                children: [
+                  Container(
                     padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: colors.errorContainer,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'What happens to your records',
-                          style: theme.textTheme.titleMedium,
+                          'Permanent Action Warning',
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            color: colors.onErrorContainer,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          'Your profile, wallet and in-app purchase history are deleted. Limited purchase identifiers and payment status records remain to prevent duplicate claims and handle refunds. Google Play keeps its own order history. Game progress saved on this device is separate from your account.',
-                        ),
-                        const Divider(height: 24),
+                        const SizedBox(height: 10),
                         Text(
-                          'Active Google Play Subscriptions',
-                          style: theme.textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          'Deleting your GameNest account does not automatically cancel an active recurring Google Play subscription. Open Google Play Store -> Payments & subscriptions -> Subscriptions to avoid future charges.',
+                          'Deleting your account immediately and permanently removes all Ad-Free Passes, Google Play purchases synced to this account, Virtual Coins, and your 10-digit Account ID. This action cannot be undone or recovered.',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: colors.onErrorContainer,
+                          ),
                         ),
                       ],
                     ),
                   ),
-                ),
-                if (_error case final err?) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    err,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colors.error,
+                  const SizedBox(height: 16),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'What happens to your records',
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            'Your profile, wallet and in-app purchase history are deleted. Limited purchase identifiers and payment status records remain to prevent duplicate claims and handle refunds. Google Play keeps its own order history. Game progress saved on this device is separate from your account.',
+                          ),
+                          const Divider(height: 24),
+                          Text(
+                            'Active Google Play Subscriptions',
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            'Deleting your GameNest account does not automatically cancel an active recurring Google Play subscription. Open Google Play Store -> Payments & subscriptions -> Subscriptions to avoid future charges.',
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ],
-                const SizedBox(height: 20),
-                FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: colors.error,
-                    foregroundColor: colors.onError,
+                  const SizedBox(height: 16),
+                  Text(
+                    'Verify your identity',
+                    style: theme.textTheme.titleMedium,
                   ),
-                  onPressed: _submitting ? null : _submitDeletionRequest,
-                  child: _submitting
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('Delete Account Permanently'),
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton(
-                  onPressed:
-                      _submitting ? null : () => Navigator.of(context).pop(false),
-                  child: const Text('Cancel'),
-                ),
-              ],
+                  const SizedBox(height: 6),
+                  Text(
+                    _google
+                        ? 'Choose ${widget.account.email ?? 'your linked Google account'} when Google opens. Successful verification will permanently delete this account.'
+                        : 'Enter the current password for ${widget.account.email ?? 'your GameNest account'} to confirm deletion.',
+                  ),
+                  if (!_google) ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _password,
+                      enabled: !_submitting,
+                      obscureText: true,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      textInputAction: TextInputAction.done,
+                      decoration: const InputDecoration(
+                        labelText: 'Current password',
+                        prefixIcon: Icon(Icons.lock_outline),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                  if (_error case final err?) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      err,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: colors.error,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 20),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: colors.error,
+                      foregroundColor: colors.onError,
+                    ),
+                    onPressed: _submitting ? null : _submitDeletionRequest,
+                    child: _submitting
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Text(
+                            _google
+                                ? 'Verify with Google and delete'
+                                : 'Delete Account Permanently',
+                            textAlign: TextAlign.center,
+                          ),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton(
+                    onPressed: _submitting
+                        ? null
+                        : () => Navigator.of(context).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -363,4 +432,3 @@ class _BulletLine extends StatelessWidget {
     );
   }
 }
-
